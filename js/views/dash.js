@@ -10,12 +10,107 @@ import {
 } from "../config.js";
 import { ehHemiptera, esc, fmtDate, hojeLocal } from "../norm.js";
 import { lsGet, lsSet, state } from "../state.js";
-import { $, registerView } from "../ui.js";
+import { $, registerView, switchView } from "../ui.js";
+import {
+  getActionQueue,
+  openPermitEditor,
+  openSiteDossier,
+  openTripPlanner,
+} from "./dossier.js";
 
 /* Progresso do laboratório: uma barra por etapa, dividida em concluído / em andamento / falhou.
  * A base dos loci são as coletas com DNA extraído (ou todas, enquanto nenhuma tiver).
  * Por padrão considera só espécimes em Hemiptera (foco do doutorado), igual ao Mapa. */
 let dashLabSoHemiptera = lsGet(PREF_DASH_LAB_HEMI) !== "todos";
+let filaAtual = [];
+
+function openTripSub(subview) {
+  switchView("trip");
+  if (subview) {
+    window.dispatchEvent(new CustomEvent("phd:trip-sub", { detail: subview }));
+  }
+}
+
+function runQueueAction(act) {
+  if (!act || typeof act !== "object") return;
+  const { view, subview, id, kind } = act;
+
+  if (kind === "permit" || (!kind && view === "trip" && subview === "licencas" && id)) {
+    openTripSub("licencas");
+    if (id) {
+      const permit = (state.permits || []).find(p => p && p.id === id);
+      if (permit) openPermitEditor(permit);
+    }
+    return;
+  }
+  if (kind === "site" || (!kind && ((view === "trip" && subview === "locais" && id) || (view === "mapa" && id)))) {
+    if (view === "mapa") switchView("mapa");
+    else openTripSub(subview || "locais");
+    if (id) openSiteDossier(id);
+    return;
+  }
+  if (
+    kind === "trip"
+    || kind === "trip-planner"
+    || kind === "checklist"
+    || kind === "budget"
+    || (!kind && view === "trip" && (!subview || subview === "expedicoes") && id)
+  ) {
+    const targetSub = subview || "expedicoes";
+    openTripSub(targetSub);
+    // Só abre o planejador da expedição quando o alerta aponta para a expedição (não para a central de Licenças)
+    if (id && targetSub !== "licencas") {
+      const tab = kind === "checklist" ? "checklist" : kind === "budget" ? "orcamento" : undefined;
+      openTripPlanner(id, tab);
+    }
+    return;
+  }
+  if (view === "trip") {
+    openTripSub(subview || "expedicoes");
+    return;
+  }
+  if (view) switchView(view);
+}
+
+export function renderDashFila() {
+  const listEl = $("#dash-fila");
+  const subEl = $("#dash-fila-sub");
+  if (!listEl) return;
+  const raw = getActionQueue();
+  filaAtual = Array.isArray(raw) ? raw : [];
+  const nErr = filaAtual.filter(x => x && x.severity === "err").length;
+
+  if (subEl) {
+    if (!filaAtual.length) {
+      subEl.textContent = "Tudo em dia nesta semana ✓";
+    } else {
+      const base = `${filaAtual.length} ${filaAtual.length === 1 ? "pendência" : "pendências"} nos próximos 45 dias`;
+      subEl.textContent = nErr ? `${base} · ${nErr} ${nErr === 1 ? "urgente" : "urgentes"}` : base;
+    }
+  }
+
+  if (!filaAtual.length) {
+    listEl.innerHTML = `<div class="empty">Nenhuma licença vencendo, relatório pendente ou deadline urgente nos próximos 45 dias.</div>`;
+    return;
+  }
+
+  const sevMeta = {
+    err: ["b-crit", "Urgente"],
+    warn: ["b-warn", "Atenção"],
+    info: ["b-blue", "Aviso"],
+  };
+  listEl.innerHTML = `<div class="fila-list">${filaAtual.map((it, i) => {
+    const [cls, lbl] = sevMeta[it?.severity] || sevMeta.info;
+    return `<button type="button" class="fila-item" data-fila-idx="${i}">
+      <span class="badge ${cls}"><i></i>${lbl}</span>
+      <span class="fila-body">
+        <span class="fila-title">${esc(it?.title || "")}</span>
+        ${it?.detail ? `<span class="fila-detail">${esc(it.detail)}</span>` : ""}
+      </span>
+      ${it?.dueISO ? `<span class="when">${fmtDate(it.dueISO)}</span>` : ""}
+    </button>`;
+  }).join("")}</div>`;
+}
 
 export function renderDashLab() {
   const cb = $("#dash-lab-hemi");
@@ -59,39 +154,48 @@ export function renderDash() {
   const doneCells = state.activities.reduce((s, a) => s + Object.values(a.quarters).filter(v => v === "done").length, 0);
   const pctDone = totalCells ? Math.round(100 * doneCells / totalCells) : 0;
   const activeGrants = state.grants.filter(g => g.status === "ativo").length;
-  const nextTrip = [...state.trips].filter(t => t.start && t.start >= hojeLocal() && t.status !== "cancelada" && t.status !== "concluida").sort((a, b) => a.start < b.start ? -1 : 1)[0];
+  const nextTrip = [...state.trips]
+    .filter(t => t.start && t.start >= hojeLocal() && t.status !== "cancelada" && t.status !== "concluida")
+    .sort((a, b) => a.start < b.start ? -1 : 1)[0];
 
   $("#dash-tiles").innerHTML = `
     <div class="card tile"><div class="label">Até a defesa</div><div class="value">${daysLeft.toLocaleString("pt-BR")}</div><div class="note">dias · previsão jun/2030</div></div>
-    <div class="card tile"><div class="label">Cronograma cumprido</div><div class="value">${pctDone}%</div><div class="note">${doneCells} de ${totalCells} células concluídas</div></div>
-    <div class="card tile"><div class="label">Financiamentos ativos</div><div class="value">${activeGrants}</div><div class="note">de ${state.grants.length} cadastrados</div></div>
-    <div class="card tile"><div class="label">Próxima viagem</div><div class="value" style="font-size:17px; line-height:1.3; margin-top:6px;">${nextTrip ? esc(nextTrip.title) : "—"}</div><div class="note">${nextTrip ? fmtDate(nextTrip.start) + " · " + esc(nextTrip.location) : "nada agendado"}</div></div>`;
+    <div class="card tile" role="button" tabindex="0" data-dash-nav="cron" style="cursor:pointer;"><div class="label">Cronograma cumprido</div><div class="value">${pctDone}%</div><div class="note">${doneCells} de ${totalCells} células concluídas</div></div>
+    <div class="card tile" role="button" tabindex="0" data-dash-nav="fund" style="cursor:pointer;"><div class="label">Financiamentos ativos</div><div class="value">${activeGrants}</div><div class="note">de ${state.grants.length} cadastrados</div></div>
+    <div class="card tile" role="button" tabindex="0" ${nextTrip ? `data-dash-trip="${esc(nextTrip.id)}"` : `data-dash-nav="trip"`} style="cursor:pointer;"><div class="label">Próxima viagem</div><div class="value" style="font-size:17px; line-height:1.3; margin-top:6px;">${nextTrip ? esc(nextTrip.title) : "—"}</div><div class="note">${nextTrip ? fmtDate(nextTrip.start) + (nextTrip.location ? " · " + esc(nextTrip.location) : "") : "nada agendado"}</div></div>`;
+
+  renderDashFila();
 
   const nowActs = state.activities.filter(a => a.quarters[CURQ]);
-  $("#dash-now").innerHTML = nowActs.map(a => `<div class="dash-item">
+  $("#dash-now").innerHTML = nowActs.map(a => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="cron">
     <span class="badge ${a.quarters[CURQ] === "done" ? "b-good" : "b-blue"}"><i></i>${a.quarters[CURQ] === "done" ? "Feito" : "Em curso"}</span>
     <span class="what">${a.milestone ? "★ " : ""}${esc(a.name)}</span></div>`).join("")
     || `<div class="empty">Nenhuma atividade planejada para ${qLabel(CURQ)}.</div>`;
 
-  const upcoming = [...state.trips].filter(t => t.status !== "cancelada" && t.status !== "concluida" && t.start).sort((a, b) => a.start < b.start ? -1 : 1).slice(0, 5);
-  $("#dash-trips").innerHTML = upcoming.map(t => `<div class="dash-item">
+  const upcoming = [...state.trips]
+    .filter(t => t.status !== "cancelada" && t.status !== "concluida" && t.start)
+    .sort((a, b) => a.start < b.start ? -1 : 1)
+    .slice(0, 5);
+  $("#dash-trips").innerHTML = upcoming.map(t => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-trip="${esc(t.id)}">
     <span class="when">${fmtDate(t.start)}</span>
     <span class="what">${TRIP_TYPES[t.type]?.split(" ")[0] || ""} ${esc(t.title)}</span>
     <span class="badge ${TRIP_STATUS[t.status]?.[0] || ""}"><i></i>${TRIP_STATUS[t.status]?.[1] || t.status}</span></div>`).join("")
     || `<div class="empty">Nenhuma viagem futura.</div>`;
 
-  $("#dash-manu").innerHTML = state.manuscripts.map(m => `<div class="mini-pbar">
+  $("#dash-manu").innerHTML = state.manuscripts.map(m => `<div class="mini-pbar dash-link" role="button" tabindex="0" data-dash-nav="manu">
     <span class="t" title="${esc(m.title)}">${esc(m.title)}</span>
     <span class="pbar"><i style="width:${m.progress}%"></i></span>
-    <span class="pct">${m.progress}%</span></div>`).join("");
+    <span class="pct">${m.progress}%</span></div>`).join("")
+    || `<div class="empty">Nenhum manuscrito cadastrado ainda.</div>`;
 
-  $("#dash-fund").innerHTML = state.grants.map(g => `<div class="dash-item">
+  $("#dash-fund").innerHTML = state.grants.map(g => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="fund">
     <span class="badge ${GRANT_STATUS[g.status]?.[0] || ""}"><i></i>${GRANT_STATUS[g.status]?.[1] || g.status}</span>
     <span class="what">${esc(g.name)}</span>
-    ${g.deadline ? `<span class="when">até ${fmtDate(g.deadline)}</span>` : ""}</div>`).join("");
+    ${g.deadline ? `<span class="when">até ${fmtDate(g.deadline)}</span>` : ""}</div>`).join("")
+    || `<div class="empty">Nenhum financiamento cadastrado ainda.</div>`;
 
   const recent = [...state.collections].sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 5);
-  $("#dash-coll").innerHTML = recent.map(c => `<div class="dash-item">
+  $("#dash-coll").innerHTML = recent.map(c => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll">
     <span class="when">${esc(c.date || "—")}</span>
     <span class="what"><b>${esc(c.code || "?")}</b> · ${esc(c.currentId || c.hostGroup || "sem ID")}</span>
     <span class="when">${esc(c.locality || "")}</span></div>`).join("")
@@ -102,12 +206,32 @@ export function renderDash() {
   const nVou = state.collections.filter(c => c.voucher).length;
   const nHemi = state.collections.filter(c => (c.hostGroup || "").startsWith("Hemiptera")).length;
   $("#dash-acervo").innerHTML = `
-    <div class="dash-item"><span class="what">Coletas próprias</span><b>${nColl}</b></div>
-    <div class="dash-item"><span class="what">— em Hemiptera</span><b>${nHemi}</b></div>
-    <div class="dash-item"><span class="what">— fotografadas</span><b>${nFoto}</b></div>
-    <div class="dash-item"><span class="what">— com voucher de herbário</span><b>${nVou}</b></div>
-    <div class="dash-item"><span class="what">Amostras em coleções</span><b>${state.samples.length}</b></div>`;
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">Coletas próprias</span><b>${nColl}</b></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— em Hemiptera</span><b>${nHemi}</b></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— fotografadas</span><b>${nFoto}</b></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— com voucher de herbário</span><b>${nVou}</b></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">Amostras em coleções</span><b>${state.samples.length}</b></div>`;
   renderDashLab();
+}
+
+function handleDashActivate(target) {
+  const filaBtn = target.closest("[data-fila-idx]");
+  if (filaBtn) {
+    const item = filaAtual[Number(filaBtn.dataset.filaIdx)];
+    if (item?.action) runQueueAction(item.action);
+    return;
+  }
+  const tripRow = target.closest("[data-dash-trip]");
+  if (tripRow) {
+    const id = tripRow.dataset.dashTrip;
+    openTripSub("expedicoes");
+    if (id) openTripPlanner(id);
+    return;
+  }
+  const nav = target.closest("[data-dash-nav]");
+  if (nav) {
+    switchView(nav.dataset.dashNav);
+  }
 }
 
 let inited = false;
@@ -115,9 +239,21 @@ export function initDash() {
   if (inited) return;
   inited = true;
   registerView("dash", renderDash);
+
   $("#dash-lab-hemi")?.addEventListener("change", e => {
     dashLabSoHemiptera = e.target.checked;
     lsSet(PREF_DASH_LAB_HEMI, dashLabSoHemiptera ? "hemi" : "todos");
     renderDashLab();
   });
+
+  const view = $("#view-dash");
+  view?.addEventListener("click", e => handleDashActivate(e.target));
+  view?.addEventListener("keydown", e => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
+    if (!e.target.closest("[data-dash-nav], [data-dash-trip], [data-fila-idx]")) return;
+    e.preventDefault();
+    handleDashActivate(e.target);
+  });
 }
+

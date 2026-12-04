@@ -45,6 +45,7 @@
   <!-- ============ PAINEL ============ -->
   <section class="view active" id="view-dash">
     <div class="grid cols-4" id="dash-tiles"></div>
+    <div class="card" id="dash-fila-card" style="margin-top:14px; margin-bottom:14px;"><div class="card-head"><h3>Fila da semana</h3><span class="hint" id="dash-fila-sub"></span></div><div id="dash-fila"></div></div>
     <div class="grid cols-2" style="margin-top:14px; align-items:start;">
       <div class="card">
         <h3 class="blk">Atividades do trimestre atual</h3>
@@ -138,6 +139,7 @@
     <div class="view-head">
       <h2>Grants e financiamentos</h2>
       <div class="grow"></div>
+      <button class="btn ghost sm" id="btn-fx-rate" title="Editar cotação USD/BRL">US$ 1 = R$ 5,17</button>
       <button class="btn primary sm" id="btn-add-grant">+ Financiamento</button>
     </div>
     <div class="grid cols-2" id="grant-cards"></div>
@@ -145,6 +147,16 @@
     <div class="card">
       <div class="tblwrap"><table class="tbl" id="cost-table"></table></div>
       <div style="margin-top:10px;"><button class="btn ghost sm" id="btn-add-cost">+ Item de custo</button></div>
+    </div>
+    <div class="blk-row">
+      <h3 class="blk">Gastos reais / Prestação de contas (opcional)</h3>
+      <div class="grow"></div>
+      <button class="btn ghost sm" id="btn-csv-exp">Exportar prestação de contas (CSV)</button>
+      <button class="btn primary sm" id="btn-add-exp">+ Gasto real</button>
+    </div>
+    <div class="card">
+      <div class="hint" id="exp-resumo" style="margin-bottom:8px;"></div>
+      <div class="tblwrap"><table class="tbl" id="exp-table"></table></div>
     </div>
   </section>
 
@@ -180,6 +192,7 @@
       <div class="mapa-legenda">
         <span><i style="background:#0ca30c"></i>com coleta</span>
         <span><i style="background:#3987e5"></i>planejada</span>
+        <span><i style="background:#7c3aed"></i>candidato (lacuna)</span>
         <span><i style="background:#898781"></i>localidade sem plano</span>
         <span><i style="background:#e87ba4; border-radius:50%"></i>espécime (coordenada própria)</span>
         <span><i style="background:transparent; border:2px solid #fab219"></i>bioma Amazônia (IBGE + ecorregiões)</span>
@@ -197,12 +210,37 @@
   <section class="view" id="view-trip">
     <div class="view-head">
       <h2>Campo e viagens</h2>
-      <span class="hint">Estação chuvosa (nov–jun) = melhor janela para estromas férteis.</span>
+      <span class="hint">Planeje expedições, dossiês de sítios, licenças e janelas de campo.</span>
       <div class="grow"></div>
-      <button class="btn primary sm" id="btn-add-trip">+ Viagem</button>
+      <button class="btn ghost sm" id="btn-load-starters" title="Carregar modelos opt-in de sítios amazônicos, herbários e licenças da proposta">Carregar modelos do projeto</button>
+      <button class="btn ghost sm" id="btn-trip-new-site">+ Novo sítio</button>
+      <button class="btn ghost sm" id="btn-trip-new-permit">+ Nova licença</button>
+      <button class="btn primary sm" id="btn-add-trip">+ Expedição</button>
     </div>
+    <div class="grid cols-4 trip-kpis" id="trip-kpis"></div>
     <div class="imp-note campo-cob" id="campo-cobertura" hidden></div>
-    <div class="grid cols-2" id="trip-cards"></div>
+    <div class="trip-bar">
+      <div class="seg" id="trip-seg" role="tablist" aria-label="Subseções de Campo e Viagens">
+        <button type="button" data-sub="expedicoes" class="active">Expedições</button>
+        <button type="button" data-sub="locais">Locais &amp; Dossiês</button>
+        <button type="button" data-sub="licencas">Licenças</button>
+        <button type="button" data-sub="quando">Quando ir?</button>
+      </div>
+      <div class="grow"></div>
+      <div class="trip-sub-controls" id="trip-sub-controls"></div>
+    </div>
+    <div id="trip-pane-expedicoes">
+      <div class="grid cols-2" id="trip-cards"></div>
+    </div>
+    <div id="trip-pane-locais" hidden>
+      <div class="grid cols-2" id="site-dossiers"></div>
+    </div>
+    <div id="trip-pane-licencas" hidden>
+      <div id="permit-hub"></div>
+    </div>
+    <div id="trip-pane-quando" hidden>
+      <div class="card" id="quando-matrix-card"></div>
+    </div>
   </section>
 </main>
 
@@ -330,6 +368,12 @@
     <button type="button" class="btn ghost" id="etq-fechar">Fechar</button>
     <button type="button" class="btn primary" id="etq-baixar">Baixar PDF</button>
   </div>
+</dialog>
+
+<dialog id="dossier-modal" class="wide">
+  <div class="modal-head" id="dossier-head"></div>
+  <div class="modal-body" id="dossier-body"></div>
+  <div class="modal-foot" id="dossier-foot"></div>
 </dialog>
 
 <dialog id="modal">

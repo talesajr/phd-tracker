@@ -1,16 +1,21 @@
 /* ================= geometria amazônica, grade de cobertura e lacunas =================
  * Compartilhado entre Mapa e Campo & Viagens sem criar dependência circular entre views. */
-import { PREF_MAPA_CELULA } from "./config.js";
-import { coordPar, hojeLocal } from "./norm.js";
+import { MONTHS_PT, SITE_STAGES } from "../data/expedition-playbooks.js";
+import { MESES_SECOS, PREF_MAPA_CELULA } from "./config.js";
+import { coordPar, distKm, ehHemiptera, hojeLocal } from "./norm.js";
 import {
   lsGet,
   lsSet,
-  PLANNED_SITE_STAGES,
   pontoDaColeta,
+  siteDe,
   sitesDaViagem,
   state,
   viagemEncerrada,
 } from "./state.js";
+
+const PLANNED_STAGE_IDS = new Set(SITE_STAGES.filter(st => st.countsAsPlanned).map(st => st.id));
+const KNOWN_STAGE_IDS = new Set(SITE_STAGES.map(st => st.id));
+const ACTIVE_PLANNED_TRIP_STATUSES = new Set(["planejada", "confirmada"]);
 
 let geoAmazonia = null;
 let limiteIndex = null;
@@ -125,15 +130,27 @@ export function celulasComEsforco(tam) {
   return k;
 }
 
+/* Apenas localidades com estágio planejado (licenca_pedida, acesso_aberto, agendada),
+ * legado `plan === "planejada"` sem estágio, ou ligadas a viagem ativa (planejada/confirmada)
+ * entram na cobertura planejada — `candidato` e `mapeando` ficam de fora. */
 export function celulasPlanejadas(tam, excetoViagemId = null) {
   const k = new Set();
   const hoje = hojeLocal();
-  state.sites.forEach(s => {
+  (state.sites || []).forEach(s => {
+    if (!s) return;
     const ps = coordPar(s.lat, s.lon);
     if (!ps) return;
-    const viaManual = s.stage ? PLANNED_SITE_STAGES.has(s.stage) : s.plan === "planejada";
-    const viaViagem = state.trips.some(t => t.id !== excetoViagemId && t.type === "campo" && !viagemEncerrada(t)
-      && (!t.start || t.start >= hoje) && sitesDaViagem(t).ids.includes(s.id));
+    const viaManual = s.stage && KNOWN_STAGE_IDS.has(s.stage)
+      ? PLANNED_STAGE_IDS.has(s.stage)
+      : s.plan === "planejada";
+    const viaViagem = (state.trips || []).some(t =>
+      t && t.id !== excetoViagemId
+      && t.type === "campo"
+      && !viagemEncerrada(t)
+      && ACTIVE_PLANNED_TRIP_STATUSES.has(t.status)
+      && (!t.start || (t.end || t.start) >= hoje)
+      && sitesDaViagem(t).ids.includes(s.id)
+    );
     if (viaManual || viaViagem) k.add(chaveCelula(ps[0], ps[1], tam));
   });
   return k;
@@ -296,3 +313,166 @@ export const kmTxt = d => (d < 1 ? "menos de 1 km" : `${Math.round(d).toLocaleSt
 /* Nome de uma lacuna: a cidade só se estiver perto; senão o rio; senão a coordenada. */
 export const nomeLacuna = l => (l.cidade && l.dCid <= 80 ? `perto de ${l.cidade}`
   : l.rio && l.dRio <= 40 ? `rio ${l.rio}` : `${l.lat.toFixed(2)}, ${l.lon.toFixed(2)}`);
+
+function formatMonthRange(months) {
+  const set = new Set((months || []).map(Number).filter(m => Number.isInteger(m) && m >= 1 && m <= 12));
+  if (!set.size) return "";
+  if (set.size === 12) return "ano todo";
+  const starts = [...set].filter(m => !set.has(m === 1 ? 12 : m - 1));
+  if (starts.length === 1) {
+    const start = starts[0];
+    let end = start;
+    while (set.has((end % 12) + 1)) end = (end % 12) + 1;
+    const a = MONTHS_PT[start - 1].toLowerCase();
+    const b = MONTHS_PT[end - 1].toLowerCase();
+    return start === end ? a : `${a}–${b}`;
+  }
+  return [...set].sort((a, b) => a - b).map(m => MONTHS_PT[m - 1].toLowerCase()).join(", ");
+}
+
+/* Avalia sazonalidade e bloqueios físicos (cheia / ramal) usando wetMonths e blockedMonths
+ * dos sítios ligados à viagem; cai para MESES_SECOS (Amazônia Central: jul–out) só sem override. */
+export function avisoEstacao(t) {
+  if (!t || t.type !== "campo" || !t.start) return "";
+  const m1 = Number(String(t.start).slice(5, 7));
+  if (!Number.isInteger(m1) || m1 < 1 || m1 > 12) return "";
+  const m2Raw = t.end ? Number(String(t.end).slice(5, 7)) : m1;
+  const m2 = Number.isInteger(m2Raw) && m2Raw >= 1 && m2Raw <= 12 ? m2Raw : m1;
+  const meses = [];
+  for (let m = m1, i = 0; i < 12; m = (m % 12) + 1, i++) {
+    meses.push(m);
+    if (m === m2) break;
+  }
+
+  const linkedSites = sitesDaViagem(t).ids
+    .map(id => (state.sites || []).find(s => s && s.id === id))
+    .filter(Boolean);
+
+  const avisos = [];
+
+  // 1. Meses bloqueados por cheia ou ramal intransitável (flag explícita)
+  const blockedHits = [];
+  linkedSites.forEach(s => {
+    const bm = Array.isArray(s.blockedMonths)
+      ? s.blockedMonths.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 12)
+      : [];
+    if (!bm.length) return;
+    const hit = meses.filter(m => bm.includes(m));
+    if (hit.length) blockedHits.push({ site: s, hit });
+  });
+  if (blockedHits.length === 1 && linkedSites.length === 1) {
+    avisos.push(`bloqueio cheia/ramal (${formatMonthRange(blockedHits[0].hit)})`);
+  } else if (blockedHits.length) {
+    const desc = blockedHits.map(b => `${b.site.name}: ${formatMonthRange(b.hit)}`).join("; ");
+    avisos.push(`bloqueio cheia/ramal (${desc})`);
+  }
+
+  // 2. Estação chuvosa específica dos sítios (com fallback para Amazônia Central)
+  const sitesWithWet = linkedSites.filter(s => Array.isArray(s.wetMonths) && s.wetMonths.length);
+  if (sitesWithWet.length) {
+    const dryMsgs = [];
+    sitesWithWet.forEach(s => {
+      const wm = new Set(s.wetMonths.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 12));
+      if (!wm.size) return;
+      const secos = meses.filter(m => !wm.has(m)).length;
+      if (!secos) return;
+      const faixa = formatMonthRange([...wm]);
+      const prefix = secos === meses.length ? "fora da estação chuvosa" : "parte fora da estação chuvosa";
+      dryMsgs.push(sitesWithWet.length > 1 ? `${prefix} em ${s.name} (${faixa})` : `${prefix} (${faixa})`);
+    });
+    if (dryMsgs.length) avisos.push(dryMsgs.join(" · "));
+  } else {
+    const secos = meses.filter(m => MESES_SECOS.includes(m)).length;
+    if (secos) {
+      avisos.push(secos === meses.length ? "fora da estação chuvosa (nov–jun)" : "parte fora da estação chuvosa (nov–jun)");
+    }
+  }
+
+  return avisos.join(" · ");
+}
+
+/* Contexto espacial e ecológico compartilhado para `scoreCandidateSite(site, ctx)`:
+ * reúne pontos georreferenciados já amostrados, interflúvios, habitats, licenças e grants ativos.
+ * Quando um `site` é informado, calcula também `dGapKm` via `distKm`. */
+export function siteCoverageContext(arg = {}) {
+  const isSiteObj = arg && typeof arg === "object"
+    && ("lat" in arg || "lon" in arg || "stage" in arg || "biogeog" in arg);
+  const hemiOnly = isSiteObj ? true : arg.hemiOnly !== false;
+  const targetSite = isSiteObj ? arg : (arg.site || null);
+
+  const collections = (state.collections || []).filter(c => c && (!hemiOnly || ehHemiptera(c)));
+  const sampledPoints = [];
+  const sampledInterfluves = new Set();
+  const interfluveCounts = {};
+  const sampledHabitats = new Set();
+
+  collections.forEach(c => {
+    const p = pontoDaColeta(c);
+    if (p) sampledPoints.push([p.lat, p.lon]);
+    const v = siteDe(c);
+    if (v?.s) {
+      if (v.s.biogeog && v.s.biogeog !== "fora_amazonia") {
+        sampledInterfluves.add(v.s.biogeog);
+        interfluveCounts[v.s.biogeog] = (interfluveCounts[v.s.biogeog] || 0) + 1;
+      }
+      if (Array.isArray(v.s.habitats)) {
+        v.s.habitats.forEach(h => { if (h) sampledHabitats.add(h); });
+      }
+    }
+  });
+
+  // Sítios marcados explicitamente como `amostrada` também contam na cobertura ecológica
+  (state.sites || []).forEach(s => {
+    if (!s || s.stage !== "amostrada") return;
+    const ps = coordPar(s.lat, s.lon);
+    if (ps && !sampledPoints.some(([la, lo]) => distKm(la, lo, ps[0], ps[1]) < 0.1)) {
+      sampledPoints.push(ps);
+    }
+    if (s.biogeog && s.biogeog !== "fora_amazonia") {
+      sampledInterfluves.add(s.biogeog);
+      if (!interfluveCounts[s.biogeog]) interfluveCounts[s.biogeog] = 1;
+    }
+    if (Array.isArray(s.habitats)) {
+      s.habitats.forEach(h => { if (h) sampledHabitats.add(h); });
+    }
+  });
+
+  const activeGrants = (state.grants || []).filter(g => g && g.status === "ativo");
+  let activeGrantIds;
+  if (activeGrants.length) {
+    activeGrantIds = new Set();
+    activeGrants.forEach(g => {
+      if (g.id) activeGrantIds.add(g.id);
+      const txt = `${g.name || ""} ${g.agency || ""} ${g.holder || ""}`.toLowerCase();
+      if (/villum/.test(txt)) activeGrantIds.add("villum");
+      if (/tsiino|hiwiida|amaz[oô]nia\s*\+\s*10/.test(txt)) activeGrantIds.add("tsiino_hiwiida");
+      if (/pdse|sandu[ií]che/.test(txt)) activeGrantIds.add("capes_pdse");
+      if (/fapeam/.test(txt)) activeGrantIds.add("fapeam");
+      if (/cnpq|capes/.test(txt)) activeGrantIds.add("cnpq_capes");
+    });
+  }
+
+  const ctx = {
+    sampledPoints,
+    sampledInterfluves,
+    interfluveCounts,
+    sampledHabitats,
+    permits: state.permits || [],
+    ...(activeGrantIds ? { activeGrantIds } : {}),
+  };
+
+  if (targetSite) {
+    const ps = coordPar(targetSite.lat, targetSite.lon);
+    if (ps && sampledPoints.length) {
+      let minKm = Infinity;
+      for (const [la, lo] of sampledPoints) {
+        const d = distKm(ps[0], ps[1], la, lo);
+        if (d < minKm) minKm = d;
+      }
+      if (Number.isFinite(minKm)) ctx.dGapKm = minKm;
+    }
+  }
+
+  return ctx;
+}
+

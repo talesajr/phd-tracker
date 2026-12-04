@@ -1,6 +1,19 @@
-/* ================= aba: campo & viagens ================= */
+/* ================= aba: campo & viagens (Painel de Planejamento de Expedições) ================= */
+import {
+  BIOGEOG_INTERFLUVES,
+  HABITATS,
+  JURISDICTIONS,
+  MONTHS_PT,
+  PERMIT_STATUSES,
+  PROPOSAL_BUCKETS,
+  SITE_STAGES,
+  buildBudgetFromRateCard,
+  evaluateSiteMonth,
+  scoreCandidateSite,
+} from "../../data/expedition-playbooks.js";
 import { TRIP_STATUS, TRIP_TYPES } from "../config.js";
 import {
+  avisoEstacao,
   carregarGeo,
   celulasComEsforco,
   celulasDentro,
@@ -9,16 +22,59 @@ import {
   getGeoAmazonia,
   getMapaCelula,
 } from "../geo.js";
-import { esc, fmtDate, uid } from "../norm.js";
+import { esc, fmtDate, isSafeHttpUrl } from "../norm.js";
 import {
-  avisoEstacao,
+  effectiveSiteStage,
+  expensesForTrip,
+  getUsdBrl,
+  lsGet,
+  lsSet,
+  permitsForSite,
   save,
+  siteById,
   sitesDaViagem,
   state,
   viagemEncerrada,
 } from "../state.js";
-import { $, activeView, markDirty, openModal, registerView, toast } from "../ui.js";
+import { $, activeView, markDirty, registerView, renderDirty, switchView } from "../ui.js";
+import {
+  budgetItemToBrl,
+  buildAcademicBusyMonths,
+  buildSiteScoreCtx,
+  daysDiffISO,
+  expenseToBrl,
+  fmtBrl,
+  fmtUsd,
+  getActionQueue,
+  grantSourceLabel,
+  inferTripBucket,
+  loadStarterTemplates,
+  openPermitEditor,
+  openSiteDossier,
+  openSiteEditor,
+  openTripEditor,
+  openTripPlanner,
+  siteSamplingStats,
+  tripActualBrl,
+  tripChecklistProgress,
+  tripPermitSummary,
+  tripPlannedBrl,
+} from "./dossier.js";
 
+const PREF_TRIP_SUB = "phd-trip-sub";
+const VALID_SUBS = new Set(["expedicoes", "locais", "licencas", "quando"]);
+
+let tripSub = (() => {
+  const saved = lsGet(PREF_TRIP_SUB);
+  return VALID_SUBS.has(saved) ? saved : "expedicoes";
+})();
+let expFilter = "todas";     // "todas" | "campo" | "herbario" | "eventos"
+let siteStageFilter = "todos"; // "todos" | stageId
+let permitFilter = "todas";  // "todas" | "aprovadas" | "em_curso" | "relatorios"
+let quandoYear = Math.min(2030, Math.max(2026, new Date().getFullYear()));
+let quandoShowCandidates = true;
+
+/* Mantido exportado por compatibilidade com referências legadas. */
 export function tripFields() {
   return [
     { key: "title", label: "Título", required: true },
@@ -32,79 +88,573 @@ export function tripFields() {
       label: "Localidades do mapa (viagens de campo)",
       type: "checks",
       options: [...state.sites].sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.id, x.name, x.plan === "planejada" ? "planejada" : ""]),
-      vazio: "Nenhuma localidade cadastrada — crie na aba Mapa (ou use “Planejar viagem aqui” numa lacuna).",
+      vazio: "Nenhuma localidade cadastrada — crie em Locais & Dossiês ou no Mapa.",
     },
     { key: "notes", label: "Notas / logística", type: "textarea" },
   ];
 }
 
-/* Linha de cada viagem de campo: localidades ligadas, aviso de estação e o que ela acrescenta à cobertura. */
-function infoCampoViagem(t) {
-  const { ids, sugerido } = sitesDaViagem(t);
-  const nomes = ids.map(id => state.sites.find(s => s.id === id)?.name).filter(Boolean);
-  const est = avisoEstacao(t);
-  let contrib = "";
-  if (ids.length && !viagemEncerrada(t)) {
-    const { novas, revisitas } = contribuicaoDaViagem(t);
-    contrib = novas
-      ? `<span class="badge b-good"><i></i>preenche ${novas} ${novas === 1 ? "lacuna" : "lacunas"} da grade</span>`
-      : revisitas ? `<span class="badge"><i></i>revisita área já amostrada</span>` : "";
-  }
-  return `<div class="foot">
-    ${nomes.length ? nomes.map(n => `<span class="badge b-blue"><i></i>${esc(n)}</span>`).join("")
-      + (sugerido ? ` <span class="coords">ligada pelo texto — confirme em Editar</span>` : "")
-      : `<span class="coords">sem localidade no mapa — ligue em Editar para entrar na cobertura</span>`}
-    ${est ? `<span class="badge b-warn"><i></i>${est}</span>` : ""}
-    ${contrib}
-  </div>`;
+export function setTripSub(sub) {
+  if (!VALID_SUBS.has(sub)) return;
+  tripSub = sub;
+  lsSet(PREF_TRIP_SUB, sub);
+  syncSubViewUI();
+  renderTrips();
 }
 
-/* Resumo no topo de Campo & Viagens. */
-export function renderCoberturaCampo() {
-  const el = $("#campo-cobertura");
+function syncSubViewUI() {
+  document.querySelectorAll("#trip-seg button").forEach(b => {
+    b.classList.toggle("active", b.dataset.sub === tripSub);
+  });
+  ["expedicoes", "locais", "licencas", "quando"].forEach(k => {
+    const pane = $(`#trip-pane-${k}`);
+    if (pane) pane.hidden = k !== tripSub;
+  });
+}
+
+/* Aviso sazonal e hidrológico respeitando wetMonths / blockedMonths específicos dos sítios ligados (via geo.js). */
+function avisoEstacaoDaViagem(t) {
+  const text = avisoEstacao(t);
+  if (!text) return { text: "", tone: "" };
+  return { text, tone: text.includes("bloqueio") ? "b-crit" : "b-warn" };
+}
+
+/* ================= 4-Tile KPI Strip ================= */
+
+function renderTripKPIs() {
+  const el = $("#trip-kpis");
   if (!el) return;
-  if (!getGeoAmazonia()) {
+  const usdBrl = getUsdBrl();
+  const sites = state.sites || [];
+
+  // 1. Pipeline de Sítios
+  let acessoAberto = 0;
+  let agendadas = 0;
+  let licPedida = 0;
+  let candidatos = 0;
+  let amostradas = 0;
+  sites.forEach(s => {
+    const st = effectiveSiteStage(s);
+    if (st === "acesso_aberto") acessoAberto++;
+    else if (st === "agendada") agendadas++;
+    else if (st === "licenca_pedida") licPedida++;
+    else if (st === "candidato") candidatos++;
+    else if (st === "amostrada") amostradas++;
+  });
+
+  // 2. Orçamento de Campo (somente rubrica "campo" — exclui herbários e congressos!)
+  const fieldCapUsd = PROPOSAL_BUCKETS.find(b => b.id === "campo")?.usd || 10000;
+  let fieldPlannedBrl = 0;
+  (state.trips || []).forEach(t => {
+    if (!t || t.status === "cancelada") return;
+    const defaultBucket = inferTripBucket(t);
+    (Array.isArray(t.budgetItems) ? t.budgetItems : []).forEach(it => {
+      const b = it.bucket || defaultBucket;
+      if (b === "campo") fieldPlannedBrl += budgetItemToBrl(it, usdBrl);
+    });
+  });
+  let fieldActualBrl = 0;
+  (state.expenses || []).forEach(e => {
+    if (e && e.bucket === "campo") fieldActualBrl += expenseToBrl(e, usdBrl);
+  });
+  const fieldPlanUsd = fieldPlannedBrl / usdBrl;
+  const fieldActUsd = fieldActualBrl / usdBrl;
+  const fieldPct = Math.min(100, Math.round((100 * Math.max(fieldPlanUsd, fieldActUsd)) / fieldCapUsd));
+
+  // 3. Próxima Ação / Prazo
+  const queue = getActionQueue();
+  const nextAct = queue[0] || null;
+  const actBadgeCls = nextAct?.severity === "err" ? "b-crit" : nextAct?.severity === "warn" ? "b-warn" : "b-blue";
+
+  // 4. Cobertura & Lacunas
+  let cobVal = "—";
+  let cobNote = `${candidatos} ${candidatos === 1 ? "candidato" : "candidatos"} salvos`;
+  if (getGeoAmazonia()) {
+    const tam = getMapaCelula();
+    const amaz = celulasDentro(tam);
+    const esf = [...celulasComEsforco(tam)].filter(k => amaz.has(k));
+    const plan = [...celulasPlanejadas(tam)].filter(k => amaz.has(k) && !esf.includes(k));
+    const pct = amaz.size ? (100 * esf.length / amaz.size) : 0;
+    cobVal = `${pct.toLocaleString("pt-BR", { maximumFractionDigits: pct < 1 && pct > 0 ? 2 : 1 })}%`;
+    cobNote = `${esf.length} cél. c/ coleta · +${plan.length} planej. · ${candidatos} cand.`;
+  } else {
     carregarGeo().then(() => {
-      if (activeView() === "trip") renderTrips();
+      if (activeView() === "trip") renderTripKPIs();
       else markDirty("trip");
     }).catch(() => {});
-    el.hidden = true;
-    return;
   }
-  const tam = getMapaCelula();
-  const amaz = celulasDentro(tam);
-  const esf = [...celulasComEsforco(tam)].filter(k => amaz.has(k));
-  const plan = [...celulasPlanejadas(tam)].filter(k => amaz.has(k) && !esf.includes(k));
-  const pct = n => (100 * n / amaz.size).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-  el.hidden = false;
-  el.innerHTML = `<b>Cobertura da Amazônia</b> (células de ${String(tam).replace(".", ",")}°): ${esf.length} com coletas (${pct(esf.length)}%)`
-    + ` · ${plan.length} a mais com viagens planejadas (→ ${pct(esf.length + plan.length)}%).`
-    + ` <button type="button" class="link-btn" data-ir-lacunas>Ver lacunas prioritárias no mapa →</button>`;
+
+  // Destaque ecológico rápido (habitats prioritários sem coleta)
+  const scoreCtx = buildSiteScoreCtx();
+  const unsampledRare = HABITATS.filter(h => h.priorityGap && (!scoreCtx.sampledHabitats || !scoreCtx.sampledHabitats.has(h.id)));
+  const ecoGapHint = unsampledRare.length
+    ? `Lacunas: ${unsampledRare.map(h => h.shortLabel).slice(0, 2).join(", ")}`
+    : `${amostradas} sítio(s) amostrados`;
+
+  el.innerHTML = `
+    <div class="card tile clickable" data-kpi-sub="locais" title="Abrir Locais & Dossiês">
+      <div class="label">Pipeline de Sítios</div>
+      <div class="value">${acessoAberto + agendadas}<span style="font-size:15px; color:var(--muted); font-weight:500;"> / ${sites.length}</span></div>
+      <div class="note">${acessoAberto} janelas abertas · ${licPedida} lic. em curso · ${candidatos} cand.</div>
+    </div>
+    <div class="card tile clickable" data-kpi-sub="expedicoes" title="Orçamento exclusivo da rubrica Expedições de Campo (exclui herbários e congressos)">
+      <div class="label">Orçamento de Campo</div>
+      <div class="value sm">${fmtUsd(fieldPlanUsd)} <span style="font-size:12.5px; color:var(--muted); font-weight:500;">/ ${fmtUsd(fieldCapUsd)}</span></div>
+      <div class="pbar"><i style="width:${fieldPct}%"></i></div>
+      <div class="note">Plan. ${fmtBrl(fieldPlannedBrl)}${fieldActualBrl > 0 ? ` · Real ${fmtBrl(fieldActualBrl)}` : " · gastos reais opcional"}</div>
+    </div>
+    <div class="card tile clickable" data-kpi-action="0" title="${nextAct ? esc(nextAct.detail) : "Nenhuma pendência urgente"}">
+      <div class="label">Próxima Ação / Prazo</div>
+      ${nextAct
+        ? `<div class="value xs">${esc(nextAct.title)}</div>
+           <div class="note"><span class="badge ${actBadgeCls}"><i></i>${fmtDate(nextAct.dueISO)}</span> ${queue.length > 1 ? `+${queue.length - 1} na fila` : ""}</div>`
+        : `<div class="value xs" style="color:var(--good-text);">Tudo em dia ✓</div>
+           <div class="note">Sem prazos vencendo nos próximos 45d</div>`}
+    </div>
+    <div class="card tile">
+      <div class="label">Cobertura &amp; Lacunas</div>
+      <div class="value">${cobVal}</div>
+      <div class="note">${cobNote} · ${esc(ecoGapHint)} · <button type="button" class="link-btn" data-ir-lacunas>Mapa →</button></div>
+    </div>`;
 }
 
-export function renderTrips() {
+/* Mantido por compatibilidade (oculto pois substituído pela faixa de 4 KPIs). */
+export function renderCoberturaCampo() {
+  const el = $("#campo-cobertura");
+  if (el) el.hidden = true;
+}
+
+/* ================= Sub-aba 1: Expedições ================= */
+
+function matchesExpFilter(t) {
+  if (expFilter === "todas") return true;
+  if (expFilter === "campo") return t.type === "campo";
+  if (expFilter === "herbario") return t.type === "herbário";
+  if (expFilter === "eventos") return t.type === "estágio" || t.type === "congresso" || t.type === "outra";
+  return true;
+}
+
+function renderExpedicoesPane() {
+  const controls = $("#trip-sub-controls");
+  const all = state.trips || [];
+  const counts = {
+    campo: all.filter(t => t.type === "campo").length,
+    herbario: all.filter(t => t.type === "herbário").length,
+    eventos: all.filter(t => t.type === "estágio" || t.type === "congresso" || t.type === "outra").length,
+    todas: all.length,
+  };
+  if (controls) {
+    controls.innerHTML = [
+      ["campo", `Campo (${counts.campo})`],
+      ["herbario", `Herbários (${counts.herbario})`],
+      ["eventos", `Estágio & Congressos (${counts.eventos})`],
+      ["todas", `Todas (${counts.todas})`],
+    ].map(([k, lbl]) => `<button type="button" class="pill-btn ${expFilter === k ? "active" : ""}" data-exp-filter="${k}">${lbl}</button>`).join("");
+  }
+
   const wrap = $("#trip-cards");
-  const sorted = [...state.trips].sort((a, b) => (a.start || "9999") < (b.start || "9999") ? -1 : 1);
-  wrap.innerHTML = sorted.map(t => {
+  if (!wrap) return;
+  const usdBrl = getUsdBrl();
+  const filtered = all
+    .filter(matchesExpFilter)
+    .sort((a, b) => {
+      const aDone = viagemEncerrada(a) ? 1 : 0;
+      const bDone = viagemEncerrada(b) ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      return (a.start || "9999").localeCompare(b.start || "9999");
+    });
+
+  if (!filtered.length) {
+    wrap.innerHTML = `<div class="empty" style="grid-column:1/-1;">
+      Nenhuma expedição ou viagem neste filtro.
+      <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn primary sm" data-quick-new-trip>+ Nova expedição</button>
+        <button type="button" class="btn ghost sm" data-quick-load-starters>Carregar modelos do projeto (sítios, herbários e licenças)</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  const hasPermitsTable = (state.permits || []).length > 0;
+
+  wrap.innerHTML = filtered.map(t => {
     const [cls, lbl] = TRIP_STATUS[t.status] || ["", t.status];
     const isField = t.type === "campo";
+    const { ids, sugerido } = sitesDaViagem(t);
+    const linkedSites = ids.map(siteById).filter(Boolean);
+    const bucketObj = PROPOSAL_BUCKETS.find(b => b.id === inferTripBucket(t));
+    const grantLbl = grantSourceLabel(t.grantId);
+    const planBrl = tripPlannedBrl(t, usdBrl);
+    const actBrl = tripActualBrl(t, usdBrl);
+    const expCount = expensesForTrip(t.id).length;
+    const permSum = tripPermitSummary(t);
+    const est = isField ? avisoEstacaoDaViagem(t) : { text: "", tone: "" };
+    const chk = isField ? tripChecklistProgress(t) : null;
+    const chkPct = chk && chk.total ? Math.round((100 * chk.done) / chk.total) : 0;
+
+    let contribHtml = "";
+    if (isField && ids.length && !viagemEncerrada(t)) {
+      const { novas, revisitas } = contribuicaoDaViagem(t);
+      contribHtml = novas
+        ? `<span class="badge b-good"><i></i>preenche ${novas} ${novas === 1 ? "lacuna" : "lacunas"}</span>`
+        : revisitas ? `<span class="badge"><i></i>revisita área amostrada</span>` : "";
+    }
+
+    const siteChips = linkedSites.length
+      ? linkedSites.map(s => `<button type="button" class="tag-chip link-chip" data-open-site="${esc(s.id)}">📍 ${esc(s.name)}</button>`).join("")
+        + (sugerido ? `<span class="coords">sugerida pelo texto</span>` : "")
+      : (isField ? `<span class="coords">sem sítio vinculado — ligue em Editar</span>` : "");
+
     return `<div class="card ecard">
       <div class="top">
         <h4>${TRIP_TYPES[t.type]?.split(" ")[0] || "📌"} ${esc(t.title)}</h4>
         <span class="badge ${cls}"><i></i>${esc(lbl)}</span>
       </div>
-      <div class="meta"><b>${esc(t.location)}</b> · ${fmtDate(t.start)}${t.end ? " → " + fmtDate(t.end) : ""}</div>
-      ${isField ? infoCampoViagem(t) : ""}
-      ${isField ? `<div class="foot">
-        <label class="checkline"><input type="checkbox" data-permit="sisbio" data-trip="${t.id}" ${t.sisbio ? "checked" : ""}> Licença SISBIO/ICMBio</label>
-        <label class="checkline"><input type="checkbox" data-permit="sisgen" data-trip="${t.id}" ${t.sisgen ? "checked" : ""}> Cadastro SisGen/MMA</label>
+      <div class="meta">
+        <b>${esc(t.location || "Destino a definir")}</b> · ${fmtDate(t.start)}${t.end ? " → " + fmtDate(t.end) : ""}
+        ${t.days || t.teamSize ? ` · ${Number(t.days) || 1}d · ${Number(t.teamSize) || 1} pess.` : ""}
+      </div>
+      <div class="tag-row">
+        ${isField ? `<span class="badge ${permSum.tone}" title="${esc(permSum.detail)}"><i></i>${esc(permSum.label)}</span>` : ""}
+        ${bucketObj ? `<span class="tag-chip">${esc(bucketObj.label)}</span>` : ""}
+        ${grantLbl ? `<span class="tag-chip">🏛 ${esc(grantLbl)}</span>` : ""}
+        ${est.text ? `<span class="badge ${est.tone}"><i></i>${esc(est.text)}</span>` : ""}
+        ${contribHtml}
+      </div>
+      ${siteChips ? `<div class="tag-row">${siteChips}</div>` : ""}
+      <div class="trip-budget-strip">
+        <span>Planejado: <b>${planBrl > 0 ? fmtBrl(planBrl) : "—"}</b>${planBrl > 0 ? ` (${fmtUsd(planBrl / usdBrl)})` : ""}</span>
+        <span>Gasto real: <b>${expCount ? fmtBrl(actBrl, 2) : "—"}</b>${expCount ? ` (${expCount})` : " (opcional)"}</span>
+      </div>
+      ${isField && chk ? `<div class="trip-chk-row">
+        <span>Checklist: <b>${chk.done}/${chk.total}</b></span>
+        <span class="pbar"><i style="width:${chkPct}%"></i></span>
+        <span class="coords">${chkPct}%</span>
+      </div>` : ""}
+      ${isField && !hasPermitsTable ? `<div class="foot">
+        <label class="checkline"><input type="checkbox" data-permit="sisbio" data-trip="${esc(t.id)}" ${t.sisbio ? "checked" : ""}> SISBIO</label>
+        <label class="checkline"><input type="checkbox" data-permit="sisgen" data-trip="${esc(t.id)}" ${t.sisgen ? "checked" : ""}> SisGen</label>
       </div>` : ""}
       ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}
-      <div class="foot"><button class="btn ghost sm" data-edit-trip="${t.id}">Editar</button>
-        ${isField ? `<button class="btn ghost sm" data-mapa-viagem="${t.id}">Ver no mapa</button>` : ""}</div>
+      <div class="foot">
+        <button type="button" class="btn primary sm" data-plan-trip="${esc(t.id)}">${isField ? "Orçamento & Checklist" : "Orçamento & Gastos"}</button>
+        <button type="button" class="btn ghost sm" data-gastos-trip="${esc(t.id)}">Gastos${expCount ? ` (${expCount})` : ""}</button>
+        <button type="button" class="btn ghost sm" data-edit-trip="${esc(t.id)}">Editar</button>
+        ${isField ? `<button type="button" class="btn ghost sm" data-mapa-viagem="${esc(t.id)}">Ver no mapa</button>` : ""}
+      </div>
     </div>`;
-  }).join("") || `<div class="empty">Nenhuma viagem planejada.</div>`;
+  }).join("");
+}
+
+/* ================= Sub-aba 2: Locais & Dossiês ================= */
+
+const STAGE_SORT_ORDER = {
+  acesso_aberto: 0,
+  agendada: 1,
+  licenca_pedida: 2,
+  mapeando: 3,
+  candidato: 4,
+  amostrada: 5,
+};
+
+function renderLocaisPane() {
+  const sites = state.sites || [];
+  const scoreCtx = buildSiteScoreCtx();
+  const usdBrl = getUsdBrl();
+
+  const enriched = sites.map(s => {
+    const stageId = effectiveSiteStage(s);
+    const score = scoreCandidateSite(s, scoreCtx);
+    return { s, stageId, score };
+  });
+
+  const stageCounts = {};
+  enriched.forEach(x => { stageCounts[x.stageId] = (stageCounts[x.stageId] || 0) + 1; });
+
+  const filterOrder = [
+    ["todos", `Todos (${sites.length})`],
+    ["acesso_aberto", `Acesso aberto (${stageCounts.acesso_aberto || 0})`],
+    ...(stageCounts.agendada ? [["agendada", `Agendada (${stageCounts.agendada})`]] : []),
+    ["licenca_pedida", `Licença pedida (${stageCounts.licenca_pedida || 0})`],
+    ["candidato", `Candidato (${stageCounts.candidato || 0})`],
+    ["mapeando", `Mapeando (${stageCounts.mapeando || 0})`],
+    ["amostrada", `Amostrada (${stageCounts.amostrada || 0})`],
+  ];
+
+  const controls = $("#trip-sub-controls");
+  if (controls) {
+    controls.innerHTML = filterOrder
+      .map(([k, lbl]) => `<button type="button" class="pill-btn ${siteStageFilter === k ? "active" : ""}" data-site-filter="${k}">${lbl}</button>`)
+      .join("");
+  }
+
+  const wrap = $("#site-dossiers");
+  if (!wrap) return;
+
+  const list = enriched
+    .filter(x => siteStageFilter === "todos" || x.stageId === siteStageFilter)
+    .sort((a, b) =>
+      (STAGE_SORT_ORDER[a.stageId] ?? 9) - (STAGE_SORT_ORDER[b.stageId] ?? 9)
+      || b.score.total - a.score.total
+      || a.s.name.localeCompare(b.s.name)
+    );
+
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty" style="grid-column:1/-1;">
+      ${sites.length ? "Nenhum sítio neste estágio." : "Nenhum sítio cadastrado ainda. Crie um sítio manualmente ou carregue os modelos opt-in da proposta (Ducke, ZF-2, PDBFF, Campina, Alto Rio Negro e lacunas amazônicas)."}
+      <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn primary sm" data-quick-load-starters>Carregar modelos do projeto (Ducke, ZF-2, Alto Rio Negro, lacunas…)</button>
+        <button type="button" class="btn ghost sm" data-quick-new-site>+ Novo sítio</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  wrap.innerHTML = list.map(({ s, stageId, score }) => {
+    const stageObj = SITE_STAGES.find(x => x.id === stageId) || SITE_STAGES[1];
+    const jur = JURISDICTIONS.find(j => j.id === s.jurisdiction);
+    const bio = BIOGEOG_INTERFLUVES.find(b => b.id === s.biogeog);
+    const stats = siteSamplingStats(s.id);
+    const perms = permitsForSite(s, { includeUmbrella: false });
+    const rc = s.rateCard;
+    let est4d = 0;
+    if (rc && Object.values(rc).some(v => typeof v === "number" && v > 0)) {
+      est4d = buildBudgetFromRateCard(rc, rc.defaultDays || 4, rc.defaultTeam || 2).reduce((sum, it) => sum + it.plannedBrl, 0);
+    }
+    const habTags = (Array.isArray(s.habitats) ? s.habitats : []).slice(0, 4).map(hid => {
+      const h = HABITATS.find(x => x.id === hid);
+      return h ? `<span class="tag-chip ${h.priorityGap ? "gap" : ""}">${esc(h.shortLabel)}${h.priorityGap ? " ★" : ""}</span>` : "";
+    }).join("");
+    const scoreTip = Object.values(score.breakdown).map(b => `${b.score}/${b.max}: ${b.reason}`).join(" | ");
+
+    return `<div class="card ecard site-card" data-open-site-card="${esc(s.id)}">
+      <div class="top">
+        <h4>${esc(s.name)}</h4>
+        <span class="badge"><i style="background:${stageObj.color}"></i>${esc(stageObj.label)}</span>
+        <span class="score-pill" title="${esc(scoreTip)}">${score.total}/100</span>
+      </div>
+      <div class="meta">
+        <b>${esc(jur ? jur.shortLabel : "Jurisdição n/d")}</b>
+        ${bio ? ` · ${esc(bio.shortLabel)}` : ""}
+        ${s.stateCountry ? ` · ${esc(s.stateCountry)}` : ""}
+        ${s.travelTime ? `<div class="coords" style="white-space:normal; margin-top:2px;">🚗 ${esc(s.travelTime)}</div>` : ""}
+      </div>
+      ${habTags ? `<div class="tag-row">${habTags}</div>` : ""}
+      ${s.highValueNote ? `<div class="site-hv">${esc(s.highValueNote)}</div>` : ""}
+      <div class="trip-budget-strip">
+        <span>Hemiptera: <b>${stats.totalHemi}</b></span>
+        <span>Licenças locais: <b>${perms.length}</b></span>
+        <span>Est. (${rc?.defaultDays || 4}d): <b>${est4d > 0 ? fmtBrl(est4d) : "—"}</b>${est4d > 0 ? ` (${fmtUsd(est4d / usdBrl)})` : ""}</span>
+      </div>
+      <div class="foot">
+        <button type="button" class="btn primary sm" data-open-site="${esc(s.id)}">Abrir dossiê</button>
+        <button type="button" class="btn ghost sm" data-plan-site="${esc(s.id)}">+ Expedição</button>
+        <button type="button" class="btn ghost sm" data-edit-site="${esc(s.id)}">Editar</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+/* ================= Sub-aba 3: Licenças ================= */
+
+function renderLicencasPane() {
+  const all = state.permits || [];
+  const counts = {
+    todas: all.length,
+    aprovadas: all.filter(p => p.status === "aprovada").length,
+    em_curso: all.filter(p => p.status === "nao_iniciada" || p.status === "em_preparo" || p.status === "solicitada" || p.status === "renovacao").length,
+    relatorios: all.filter(p => p.reportDue && !p.reportDone).length,
+  };
+  const controls = $("#trip-sub-controls");
+  if (controls) {
+    controls.innerHTML = [
+      ["todas", `Todas (${counts.todas})`],
+      ["aprovadas", `Aprovadas (${counts.aprovadas})`],
+      ["em_curso", `Em curso / Pendentes (${counts.em_curso})`],
+      ["relatorios", `Relatórios pendentes (${counts.relatorios})`],
+    ].map(([k, lbl]) => `<button type="button" class="pill-btn ${permitFilter === k ? "active" : ""}" data-permit-filter="${k}">${lbl}</button>`).join("");
+  }
+
+  const wrap = $("#permit-hub");
+  if (!wrap) return;
+
+  const list = all.filter(p => {
+    if (permitFilter === "aprovadas") return p.status === "aprovada";
+    if (permitFilter === "em_curso") return p.status === "nao_iniciada" || p.status === "em_preparo" || p.status === "solicitada" || p.status === "renovacao";
+    if (permitFilter === "relatorios") return Boolean(p.reportDue && !p.reportDone);
+    return true;
+  });
+
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty">
+      ${all.length ? "Nenhuma licença neste filtro." : "Nenhuma licença cadastrada ainda. Cadastre SISBIO, SisGen, INPA/DISER, SEMA-AM ou carregue os modelos do projeto."}
+      <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn primary sm" data-quick-new-permit>+ Nova licença</button>
+        <button type="button" class="btn ghost sm" data-quick-load-starters>Carregar modelos do projeto</button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  wrap.innerHTML = `<div class="permit-grid">${list.map(p => {
+    const st = PERMIT_STATUSES.find(x => x.id === p.status) || PERMIT_STATUSES[0];
+    const linkedSites = (Array.isArray(p.siteIds) ? p.siteIds : []).map(siteById).filter(Boolean);
+    const expDiff = p.validTo ? daysDiffISO(p.validTo) : null;
+    const expWarn = expDiff !== null && expDiff <= 45
+      ? `<span class="badge ${expDiff < 0 || expDiff <= 14 ? "b-crit" : "b-warn"}"><i></i>${expDiff < 0 ? `expirada há ${Math.abs(expDiff)}d` : `vence em ${expDiff}d`}</span>`
+      : "";
+    const repDiff = p.reportDue && !p.reportDone ? daysDiffISO(p.reportDue) : null;
+    const repBadge = p.reportDone
+      ? `<span class="badge b-good"><i></i>entregue</span>`
+      : repDiff !== null && repDiff < 0
+        ? `<span class="badge b-crit"><i></i>atrasado ${Math.abs(repDiff)}d</span>`
+        : repDiff !== null && repDiff <= 45
+          ? `<span class="badge b-warn"><i></i>vence em ${repDiff}d</span>`
+          : "";
+
+    return `<div class="card permit-card">
+      <div class="top" style="display:flex; align-items:flex-start; gap:8px;">
+        <h4 style="flex:1; font-size:14.5px; font-weight:650;">${esc(p.title)}</h4>
+        <span class="badge ${st.tone}"><i></i>${esc(st.label)}</span>
+      </div>
+      <div class="meta" style="font-size:12.5px; color:var(--ink-2);">
+        <b>${esc(p.agency || "Órgão não informado")}</b>
+        ${p.protocolNo ? ` · Prot. <b>${esc(p.protocolNo)}</b>` : ""}
+        ${p.leadDays ? ` · Prazo pedido: ${p.leadDays}d` : ""}
+      </div>
+      <div class="tag-row">
+        ${p.allBrazil ? `<span class="tag-chip gap">🇧🇷 Brasil inteiro (guarda-chuva)</span>` : ""}
+        ${linkedSites.map(s => `<button type="button" class="tag-chip link-chip" data-open-site="${esc(s.id)}">📍 ${esc(s.name)}</button>`).join("")}
+        ${!p.allBrazil && !linkedSites.length ? `<span class="coords">sem sítios vinculados</span>` : ""}
+      </div>
+      <div class="meta" style="font-size:12.5px; color:var(--ink-2); display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center;">
+        <span>Vigência: <b>${p.validFrom || p.validTo ? `${fmtDate(p.validFrom)} → ${fmtDate(p.validTo)}` : "não definida"}</b></span>
+        ${expWarn}
+      </div>
+      <div class="permit-report-row">
+        <span>Relatório pós-campo: <b>${p.reportDue ? fmtDate(p.reportDue) : "sem prazo definido"}</b> ${repBadge}</span>
+        <label class="checkline"><input type="checkbox" data-toggle-report="${esc(p.id)}" ${p.reportDone ? "checked" : ""}> Entregue</label>
+      </div>
+      ${p.notes ? `<div class="notes" style="font-size:12px; color:var(--ink-2); background:var(--page); padding:7px 9px; border-radius:7px; white-space:pre-wrap;">${esc(p.notes)}</div>` : ""}
+      <div class="foot" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <button type="button" class="btn ghost sm" data-edit-permit="${esc(p.id)}">Editar</button>
+        ${isSafeHttpUrl(p.portalUrl) ? `<a class="btn ghost sm" href="${esc(p.portalUrl)}" target="_blank" rel="noopener">Portal ↗</a>` : ""}
+        ${isSafeHttpUrl(p.docLink) ? `<a class="btn ghost sm" href="${esc(p.docLink)}" target="_blank" rel="noopener">PDF Drive ↗</a>` : ""}
+      </div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+/* ================= Sub-aba 4: Matriz "Quando ir?" ================= */
+
+function renderQuandoPane() {
+  const years = [2026, 2027, 2028, 2029, 2030];
+  const controls = $("#trip-sub-controls");
+  if (controls) {
+    controls.innerHTML = `
+      <div class="seg seg-sm">${years.map(y => `<button type="button" class="${y === quandoYear ? "active" : ""}" data-quando-year="${y}">${y}</button>`).join("")}</div>
+      <label class="checkline"><input type="checkbox" id="quando-inc-cand" ${quandoShowCandidates ? "checked" : ""}> Incluir candidatos</label>`;
+  }
+
+  const card = $("#quando-matrix-card");
+  if (!card) return;
+
+  const sites = [...(state.sites || [])]
+    .filter(s => quandoShowCandidates || effectiveSiteStage(s) !== "candidato")
+    .sort((a, b) =>
+      (STAGE_SORT_ORDER[effectiveSiteStage(a)] ?? 9) - (STAGE_SORT_ORDER[effectiveSiteStage(b)] ?? 9)
+      || a.name.localeCompare(b.name)
+    );
+
+  if (!sites.length) {
+    card.innerHTML = `<div class="empty">
+      Cadastre ou carregue os sítios amazônicos para visualizar a matriz 12 meses de sazonalidade, hidrologia, licenças e agenda acadêmica.
+      <div style="margin-top:10px;"><button type="button" class="btn primary sm" data-quick-load-starters>Carregar modelos do projeto</button></div>
+    </div>`;
+    return;
+  }
+
+  const busyMonths = buildAcademicBusyMonths(quandoYear);
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+
+  const thMonths = MONTHS_PT.map((mLbl, idx) => {
+    const m = idx + 1;
+    const isCur = quandoYear === curY && m === curM;
+    return `<th class="${isCur ? "cur" : ""}">${mLbl}</th>`;
+  }).join("");
+
+  const acadCells = MONTHS_PT.map((_, idx) => {
+    const m = idx + 1;
+    const ym = `${quandoYear}-${String(m).padStart(2, "0")}`;
+    const busy = busyMonths.get(ym);
+    if (!busy) return `<td class="qm" title="Livre de bloqueios acadêmicos">·</td>`;
+    const shortTxt = busy.length > 12 ? busy.slice(0, 11) + "…" : busy;
+    return `<td class="qm qm-busy" title="${esc(busy)}">${esc(shortTxt)}</td>`;
+  }).join("");
+
+  const siteRows = sites.map(s => {
+    const jur = JURISDICTIONS.find(j => j.id === s.jurisdiction);
+    const st = SITE_STAGES.find(x => x.id === effectiveSiteStage(s));
+    const cells = MONTHS_PT.map((mLbl, idx) => {
+      const m = idx + 1;
+      const ev = evaluateSiteMonth(s, quandoYear, m, state.permits || [], busyMonths);
+      const clickable = ev.code === "go" || ev.code === "pedir";
+      const txt = ev.code === "go"
+        ? "GO ✓"
+        : ev.code === "pedir"
+          ? (ev.deadlineISO ? `${ev.deadlineISO.slice(8, 10)}/${ev.deadlineISO.slice(5, 7)}` : "Pedir")
+          : ev.code === "parcial"
+            ? "Parcial"
+            : "—";
+      const tip = `${s.name} · ${mLbl}/${quandoYear} — ${ev.label}: ${ev.detail}${clickable ? " (clique para planejar expedição)" : ""}`;
+      return `<td class="qm qm-${ev.code} ${clickable ? "clickable" : ""}" ${clickable ? `data-quando-plan="${esc(s.id)}|${quandoYear}|${m}"` : ""} title="${esc(tip)}">${esc(txt)}</td>`;
+    }).join("");
+    return `<tr>
+      <td class="act" style="cursor:pointer;" data-open-site="${esc(s.id)}" title="Abrir dossiê de ${esc(s.name)}">
+        <span class="milestone">${esc(s.name)}</span>
+        <span class="act-sub">${esc(jur ? jur.shortLabel : "Sem jurisdição")} · ${esc(st ? st.label : "")}</span>
+      </td>
+      ${cells}
+    </tr>`;
+  }).join("");
+
+  card.innerHTML = `
+    <div class="imp-note" style="margin-bottom:10px;">
+      Cruza <b>estação chuvosa do sítio</b>, <b>restrições de cheia/ramal</b>, <b>vigência e antecedência das licenças</b> e <b>agenda acadêmica (${quandoYear})</b>. Clique numa célula verde (<b>GO</b>) ou azul (<b>Pedir até</b>) para agendar uma expedição.
+    </div>
+    <div class="gantt-scroll">
+      <table class="gantt quando-table">
+        <thead><tr><th>Sítio / Calendário (${quandoYear})</th>${thMonths}</tr></thead>
+        <tbody>
+          <tr class="acad-row">
+            <td class="act"><b>Agenda acadêmica</b><span class="act-sub">UCPH · herbários · congressos · marcos</span></td>
+            ${acadCells}
+          </tr>
+          ${siteRows}
+        </tbody>
+      </table>
+    </div>
+    <div class="gantt-legend">
+      <span><i class="qm-go"></i> GO — janela aberta</span>
+      <span><i class="qm-pedir"></i> Viável — pedir licença até data</span>
+      <span><i class="qm-parcial"></i> Seca / parcial</span>
+      <span><i class="qm-bloqueado"></i> Bloqueado (cheia / ramal / prazo / agenda)</span>
+      <span><i class="qm-busy"></i> Compromisso acadêmico</span>
+    </div>`;
+}
+
+/* ================= Render principal & Inicialização ================= */
+
+export function renderTrips() {
+  syncSubViewUI();
+  renderTripKPIs();
   renderCoberturaCampo();
+  if (tripSub === "expedicoes") renderExpedicoesPane();
+  else if (tripSub === "locais") renderLocaisPane();
+  else if (tripSub === "licencas") renderLicencasPane();
+  else if (tripSub === "quando") renderQuandoPane();
 }
 
 export const renderTrip = renderTrips;
@@ -115,56 +665,161 @@ export function initTrip() {
   inited = true;
   registerView("trip", renderTrips);
 
-  $("#trip-cards")?.addEventListener("change", e => {
-    if (e.target.dataset.permit) {
-      const t = state.trips.find(x => x.id === e.target.dataset.trip);
-      if (t) {
-        t[e.target.dataset.permit] = e.target.checked;
-        save({ dirtyLists: ["trips"], views: ["dash"] });
+  // Deep-link vindo de Painel ou Mapa (window CustomEvent("phd:trip-sub", { detail }))
+  window.addEventListener("phd:trip-sub", e => {
+    const sub = typeof e.detail === "string" ? e.detail : e.detail?.subview;
+    if (VALID_SUBS.has(sub)) {
+      tripSub = sub;
+      lsSet(PREF_TRIP_SUB, sub);
+      syncSubViewUI();
+      if (activeView() === "trip") renderTrips();
+      else markDirty("trip");
+    }
+  });
+
+  // Botões do topo de Campo & Viagens
+  $("#btn-add-trip")?.addEventListener("click", () => openTripEditor(null));
+  $("#btn-trip-new-site")?.addEventListener("click", () => openSiteEditor(null));
+  $("#btn-trip-new-permit")?.addEventListener("click", () => openPermitEditor(null));
+  $("#btn-load-starters")?.addEventListener("click", () => loadStarterTemplates());
+
+  // Segmented control de sub-abas
+  $("#trip-seg")?.addEventListener("click", e => {
+    const btn = e.target.closest("button[data-sub]");
+    if (btn) setTripSub(btn.dataset.sub);
+  });
+
+  // Controles dinâmicos da sub-aba ativa
+  $("#trip-sub-controls")?.addEventListener("click", e => {
+    const ef = e.target.closest("[data-exp-filter]");
+    if (ef) { expFilter = ef.dataset.expFilter; renderExpedicoesPane(); return; }
+    const sf = e.target.closest("[data-site-filter]");
+    if (sf) { siteStageFilter = sf.dataset.siteFilter; renderLocaisPane(); return; }
+    const pf = e.target.closest("[data-permit-filter]");
+    if (pf) { permitFilter = pf.dataset.permitFilter; renderLicencasPane(); return; }
+    const qy = e.target.closest("[data-quando-year]");
+    if (qy) { quandoYear = Number(qy.dataset.quandoYear) || quandoYear; renderQuandoPane(); }
+  });
+
+  $("#trip-sub-controls")?.addEventListener("change", e => {
+    if (e.target.id === "quando-inc-cand") {
+      quandoShowCandidates = e.target.checked;
+      renderQuandoPane();
+    }
+  });
+
+  // KPI strip click navigation
+  $("#trip-kpis")?.addEventListener("click", e => {
+    if (e.target.closest("[data-ir-lacunas]")) return;
+    const subTile = e.target.closest("[data-kpi-sub]");
+    if (subTile) { setTripSub(subTile.dataset.kpiSub); return; }
+    const actTile = e.target.closest("[data-kpi-action]");
+    if (actTile) {
+      const item = getActionQueue()[0];
+      if (!item?.action) return;
+      if (item.action.view === "trip") {
+        if (item.action.subview) setTripSub(item.action.subview);
+        if (item.action.kind === "permit" && item.action.id) openPermitEditor(item.action.id);
+        else if (item.action.kind === "trip" && item.action.id) openTripPlanner(item.action.id, "orcamento");
+      } else {
+        switchView(item.action.view);
       }
     }
   });
 
-  $("#trip-cards")?.addEventListener("click", e => {
-    const id = e.target.closest("[data-edit-trip]")?.dataset.editTrip;
-    if (!id) return;
-    const t = state.trips.find(x => x.id === id);
-    if (!t) return;
-    openModal({
-      title: "Editar viagem",
-      fields: tripFields(),
-      values: { ...t, siteIds: sitesDaViagem(t).ids },
-      dirtyLists: ["trips"],
-      saveViews: ["trip", "dash", "mapa"],
-      onSave: d => {
-        const title = String(d.title || "").trim();
-        if (!title) { toast("Preencha o título da viagem."); return false; }
-        Object.assign(t, d, { title }, state.sites.length ? { siteIdsManual: true } : {});
-      },
-      onDelete: () => { state.trips = state.trips.filter(x => x.id !== id); },
-    });
+  // Delegação de eventos dentro de #view-trip
+  const viewTrip = $("#view-trip");
+  viewTrip?.addEventListener("change", e => {
+    // Checkboxes legados SISBIO/SisGen (quando state.permits está vazio)
+    if (e.target.dataset.permit) {
+      const t = state.trips.find(x => x.id === e.target.dataset.trip);
+      if (t) {
+        t[e.target.dataset.permit] = e.target.checked;
+        save({ dirtyLists: ["trips"], views: ["dash", "trip"] });
+        renderTripKPIs();
+      }
+      return;
+    }
+    // Toggle rápido de relatório pós-campo entregue na aba Licenças
+    if (e.target.dataset.toggleReport) {
+      const p = (state.permits || []).find(x => x.id === e.target.dataset.toggleReport);
+      if (p) {
+        p.reportDone = e.target.checked;
+        save({ dirtyLists: ["permits"], views: ["trip", "dash"] });
+        markDirty(["trip", "dash"]);
+        renderDirty();
+      }
+    }
   });
 
-  $("#btn-add-trip")?.addEventListener("click", () => {
-    openModal({
-      title: "Nova viagem",
-      fields: tripFields(),
-      values: { type: "campo", status: "planejada" },
-      dirtyLists: ["trips"],
-      saveViews: ["trip", "dash", "mapa"],
-      // sem nada marcado numa viagem nova, deixa o texto do local sugerir (não marca como manual)
-      onSave: d => {
-        const title = String(d.title || "").trim();
-        if (!title) { toast("Preencha o título da viagem."); return false; }
-        state.trips.push({
-          id: uid(),
-          sisbio: false,
-          sisgen: false,
-          ...d,
-          title,
-          ...(d.siteIds?.length ? { siteIdsManual: true } : {}),
+  viewTrip?.addEventListener("click", e => {
+    if (e.target.closest("[data-quick-load-starters]")) { loadStarterTemplates(); return; }
+    if (e.target.closest("[data-quick-new-trip]")) { openTripEditor(null); return; }
+    if (e.target.closest("[data-quick-new-site]")) { openSiteEditor(null); return; }
+    if (e.target.closest("[data-quick-new-permit]")) { openPermitEditor(null); return; }
+
+    const planTrip = e.target.closest("[data-plan-trip]");
+    if (planTrip) { openTripPlanner(planTrip.dataset.planTrip, "orcamento"); return; }
+
+    const gastosTrip = e.target.closest("[data-gastos-trip]");
+    if (gastosTrip) { openTripPlanner(gastosTrip.dataset.gastosTrip, "gastos"); return; }
+
+    const editTrip = e.target.closest("[data-edit-trip]");
+    if (editTrip) { openTripEditor(editTrip.dataset.editTrip); return; }
+
+    const editPermit = e.target.closest("[data-edit-permit]");
+    if (editPermit) { openPermitEditor(editPermit.dataset.editPermit); return; }
+
+    const editSite = e.target.closest("[data-edit-site]");
+    if (editSite) { openSiteEditor(editSite.dataset.editSite); return; }
+
+    const planSite = e.target.closest("[data-plan-site]");
+    if (planSite) {
+      const s = siteById(planSite.dataset.planSite);
+      if (s) {
+        openTripEditor(null, {
+          title: `Expedição — ${s.name}`,
+          type: "campo",
+          status: "planejada",
+          location: s.name,
+          days: s.rateCard?.defaultDays || 4,
+          teamSize: s.rateCard?.defaultTeam || 2,
+          siteIds: [s.id],
+          grantId: s.defaultGrant || "",
+          budgetBucket: "campo",
         });
-      },
-    });
+      }
+      return;
+    }
+
+    const openSite = e.target.closest("[data-open-site]");
+    if (openSite) { openSiteDossier(openSite.dataset.openSite); return; }
+
+    const qPlan = e.target.closest("[data-quando-plan]");
+    if (qPlan) {
+      const [sid, y, m] = qPlan.dataset.quandoPlan.split("|");
+      const s = siteById(sid);
+      if (s) {
+        openTripEditor(null, {
+          title: `Expedição — ${s.name}`,
+          type: "campo",
+          status: "planejada",
+          location: s.name,
+          start: `${y}-${String(m).padStart(2, "0")}-01`,
+          days: s.rateCard?.defaultDays || 4,
+          teamSize: s.rateCard?.defaultTeam || 2,
+          siteIds: [s.id],
+          grantId: s.defaultGrant || "",
+          budgetBucket: "campo",
+        });
+      }
+      return;
+    }
+
+    // Clique em qualquer área livre do cartão de sítio abre o dossiê
+    const siteCard = e.target.closest("[data-open-site-card]");
+    if (siteCard && !e.target.closest("button, a, input, label")) {
+      openSiteDossier(siteCard.dataset.openSiteCard);
+    }
   });
 }

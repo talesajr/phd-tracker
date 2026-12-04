@@ -1,8 +1,13 @@
 /* ================= aba: mapa e localidades de campo =================
- * Localidades (Ducke, ZF-2…) com coordenada e raio; as coletas se ligam a elas por
- * escolha manual, pela coordenada (dentro do raio) ou pelo texto da localidade.
+ * Localidades (Ducke, ZF-2…) com coordenada, raio, estágio e dossiê completo; as coletas
+ * se ligam a elas por escolha manual, pela coordenada (dentro do raio) ou pelo texto.
  * O mapa mostra o bioma Amazônia (IBGE no Brasil + ecorregiões de floresta úmida fora),
- * rios, localidades, coletas e uma grade de cobertura. Por padrão só espécimes em Hemiptera. */
+ * rios, localidades com cores por estágio, coletas, lacunas prioritárias e grade de cobertura. */
+import {
+  BIOGEOG_INTERFLUVES,
+  SITE_STAGES,
+  scoreCandidateSite,
+} from "../../data/expedition-playbooks.js";
 import {
   PREF_MAPA_FUNDO,
   PREF_MAPA_HEMI,
@@ -19,6 +24,7 @@ import {
   nomeLacuna,
   rankLacunas,
   setMapaCelula,
+  siteCoverageContext,
 } from "../geo.js";
 import {
   coordPar,
@@ -26,32 +32,38 @@ import {
   ehHemiptera,
   esc,
   fmtDate,
-  normCell,
-  normTxt,
   uid,
 } from "../norm.js";
 import {
+  effectiveSiteStage,
   lsGet,
   lsSet,
+  onSave,
   pontoDaColeta,
   proximaViagem,
+  save,
   siteDe,
-  sitePlanejado,
   sitesDaViagem,
-  siteVisitadoPorViagem,
   state,
 } from "../state.js";
 import {
   $,
-  capturarGPS,
   markDirty,
-  openModal,
   registerView,
+  renderDirty,
   switchView,
   toast,
 } from "../ui.js";
 import { setCollFilter } from "./coll.js";
-import { tripFields } from "./trip.js";
+import {
+  openSiteDossier as openSiteDossierDefault,
+  openSiteEditor,
+  openTripEditor,
+} from "./dossier.js";
+
+const STAGE_MAP = new Map(SITE_STAGES.map(st => [st.id, st]));
+const PLANNED_STAGES = new Set(SITE_STAGES.filter(st => st.countsAsPlanned).map(st => st.id));
+const BIOGEOG_MAP = new Map(BIOGEOG_INTERFLUVES.map(b => [b.id, b.shortLabel]));
 
 let mapaSoHemiptera = lsGet(PREF_MAPA_HEMI) !== "todos";
 let mapaGradeVazia = false;
@@ -66,14 +78,21 @@ let mapaEnquadrarTimer = null;
 let mapaFocoPendente = null;
 let lacunasAtuais = [];
 
-/* Ponto de extensão para a Fase 1B (dossiê completo da localidade). */
+/* Ponto de extensão (hook) preservado; por padrão abre o dossiê completo em dossier.js. */
 let siteDossierHook = null;
 export function setOpenSiteDossier(fn) {
   siteDossierHook = typeof fn === "function" ? fn : null;
 }
 export function openSiteDossier(id) {
   if (siteDossierHook) return siteDossierHook(id);
-  return editarSite(id);
+  return openSiteDossierDefault(id);
+}
+
+export function editarSite(id, inicial = {}) {
+  const s = id ? state.sites.find(x => x.id === id) : null;
+  if (s) return openSiteEditor(s);
+  const draft = inicial && Object.keys(inicial).length ? inicial : null;
+  return openSiteEditor(draft);
 }
 
 const coletasDoMapa = () => state.collections.filter(c => !mapaSoHemiptera || ehHemiptera(c));
@@ -93,6 +112,45 @@ function carregarLeaflet() {
     document.head.appendChild(js);
   });
   return leafletPronto;
+}
+
+function siteStageForMap(s, n) {
+  if (n > 0) return "amostrada";
+  const eff = effectiveSiteStage(s, { hemiOnly: mapaSoHemiptera });
+  if (s.stage === "candidato" && eff === "agendada") {
+    const temViagemAtiva = state.trips.some(t =>
+      t && t.type === "campo"
+      && (t.status === "planejada" || t.status === "confirmada")
+      && sitesDaViagem(t).ids.includes(s.id)
+    );
+    if (!temViagemAtiva) return "candidato";
+  }
+  return eff;
+}
+
+/* Cores por estágio (sempre via L.circleMarker / L.circle — nunca PNGs padrão do Leaflet):
+ * - Amostrada (n > 0): verde #0ca30c
+ * - Candidato de lacuna (stage === "candidato" e n === 0): roxo #7c3aed
+ * - Planejada / licença pedida / acesso aberto / agendada (ou legado plan === "planejada"): azul #3987e5
+ * - Outras sem coleta: cinza #898781 */
+function siteCorMapa(s, n, stage) {
+  if (n > 0) return "#0ca30c";
+  if (stage === "candidato") return "#7c3aed";
+  if (PLANNED_STAGES.has(stage) || (!s.stage && s.plan === "planejada")) return "#3987e5";
+  return "#898781";
+}
+
+function stageBadgeHtml(stage) {
+  const meta = STAGE_MAP.get(stage) || { label: stage || "Mapeando", color: "#64748b" };
+  return `<span class="badge"><i style="background:${esc(meta.color)}"></i>${esc(meta.label)}</span>`;
+}
+
+function scorePillHtml(sc) {
+  if (!sc) return `<span class="coords">—</span>`;
+  const tip = Object.values(sc.breakdown || {})
+    .map(b => `${b.score}/${b.max} — ${b.reason}`)
+    .join(" · ");
+  return `<span class="score-pill" title="${esc(tip)}">${sc.total}<span style="opacity:.65;font-weight:500">/100</span></span>`;
 }
 
 function calcularCobertura() {
@@ -127,58 +185,89 @@ function descreverLacuna(l) {
     + (l.cidade ? ` · ${esc(l.cidade)} a ${kmTxt(l.dCid)}` : "") + `</div>`;
 }
 
+function nomeLacunaCap(l) {
+  return nomeLacuna(l).replace(/^./, c => c.toUpperCase());
+}
+
 function renderLacunas() {
   const el = $("#lacunas-lista");
   if (!el) return;
   el.innerHTML = lacunasAtuais.length
     ? `<div class="imp-note">Células da Amazônia ainda sem coleta nem viagem planejada, ordenadas pela distância até a área já amostrada
-        mais próxima e pelo acesso (rio grande ou cidade por perto). Uma sugestão por região — ao planejar uma, a lista se recalcula.</div>`
+        mais próxima e pelo acesso (rio grande ou cidade por perto). Salve como <b>candidato</b> para priorizar sem inflar a cobertura planejada, ou planeje uma viagem direto.</div>`
       + lacunasAtuais.map((l, i) => `<div class="lacuna-item">
         <span class="lacuna-num">${i + 1}</span>
-        <div class="lacuna-txt"><b>${esc(nomeLacuna(l).replace(/^./, c => c.toUpperCase()))}</b>${descreverLacuna(l)}</div>
-        <button type="button" class="btn ghost sm" data-ver-lacuna="${i}">Ver no mapa</button>
+        <div class="lacuna-txt">
+          <b>${esc(nomeLacunaCap(l))}</b> · <button type="button" class="link-btn" data-ver-lacuna="${i}">Ver no mapa</button>
+          ${descreverLacuna(l)}
+        </div>
+        <button type="button" class="btn ghost sm" data-salvar-candidato-lacuna="${i}">+ Salvar como candidato</button>
         <button type="button" class="btn primary sm" data-planejar-lacuna="${i}">Planejar viagem aqui</button></div>`).join("")
     : `<div class="empty">Sem lacunas para sugerir nesta grade.</div>`;
 }
 
-function renderResumoMapa(cob, contagem) {
+function renderResumoMapa(cob, contagem, scores, stages) {
   const total = coletasDoMapa();
   const noMapa = total.filter(c => pontoDaColeta(c)).length;
   const pct = cob.nAmaz ? (100 * cob.nColetadas / cob.nAmaz) : 0;
   const br = (n, d) => n.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const nCandidatos = state.sites.filter(s => (contagem.get(s.id) || 0) === 0 && stages.get(s.id) === "candidato").length;
+
   $("#mapa-resumo").innerHTML = `
     <div class="mapa-num"><b>${cob.nColetadas}</b><span>${cob.nColetadas === 1 ? "célula com coleta" : "células com coleta"}</span></div>
     <div class="mapa-num"><b>${br(pct, pct < 1 && pct > 0 ? 2 : 1)}%</b><span>da Amazônia coberta (células de ${br(cob.tam, cob.tam < 1 ? (cob.tam === 0.25 ? 2 : 1) : 0)}°, ${cob.nAmaz.toLocaleString("pt-BR")} no total)</span></div>
-    <div class="mapa-num"><b>${cob.nPlanejadas}</b><span>${cob.nPlanejadas === 1 ? "célula só planejada" : "células só planejadas"}</span></div>
+    <div class="mapa-num"><b>${cob.nPlanejadas}</b><span>${cob.nPlanejadas === 1 ? "célula só planejada" : "células só planejadas"} · ${nCandidatos} ${nCandidatos === 1 ? "candidato" : "candidatos"} (fora da %)</span></div>
     <div class="mapa-num"><b>${noMapa}/${total.length}</b><span>${mapaSoHemiptera ? "espécimes em Hemiptera" : "coletas"} localizáveis no mapa</span></div>`;
-  const sites = [...state.sites].sort((a, b) => (contagem.get(b.id) || 0) - (contagem.get(a.id) || 0) || a.name.localeCompare(b.name));
+
+  const sites = [...state.sites].sort((a, b) =>
+    (contagem.get(b.id) || 0) - (contagem.get(a.id) || 0)
+    || (scores.get(b.id)?.total ?? -1) - (scores.get(a.id)?.total ?? -1)
+    || a.name.localeCompare(b.name)
+  );
   const porModo = s => {
     const r = { manual: 0, coordenada: 0, texto: 0 };
     coletasDoMapa().forEach(c => { const v = siteDe(c); if (v && v.s.id === s.id) r[v.modo]++; });
     return r;
   };
-  $("#sites-tabela").innerHTML = sites.length ? `<tr><th>Localidade</th><th>Situação</th><th class="num">${mapaSoHemiptera ? "Hemiptera" : "Coletas"}</th><th>Ligadas por</th><th class="num">Raio</th><th></th></tr>`
-    + sites.map(s => {
-      const n = contagem.get(s.id) || 0, m = porModo(s);
-      const prox = proximaViagem(s.id);
-      const sit = (n || siteVisitadoPorViagem(s) ? `<span class="badge b-good"><i></i>visitada</span> ` : "")
-        + (prox ? `<span class="badge b-blue"><i></i>viagem ${prox.start ? fmtDate(prox.start) : "sem data"}</span>`
-          : s.plan === "planejada" ? `<span class="badge b-blue"><i></i>planejada (sem viagem)</span>`
-          : n || siteVisitadoPorViagem(s) ? "" : `<span class="badge"><i></i>registrada</span>`);
-      const ligadas = [m.coordenada && `${m.coordenada} coordenada`, m.texto && `${m.texto} texto`, m.manual && `${m.manual} manual`].filter(Boolean).join(" · ") || "—";
-      const ps = coordPar(s.lat, s.lon);
-      const semCoord = !ps;
-      return `<tr>
-        <td><b>${esc(s.name)}</b>${s.aliases ? `<div class="coords">${esc(s.aliases)}</div>` : ""}${semCoord ? `<div class="coords">⚠ sem coordenada</div>` : `<div class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)}</div>`}</td>
-        <td>${sit}</td><td class="num">${n}</td><td class="coords" style="white-space:normal">${ligadas}</td>
-        <td class="num">${+s.radius || SITE_RAIO_PADRAO} km</td>
-        <td class="num"><button class="btn ghost sm" data-ir-site="${s.id}" ${semCoord ? "disabled" : ""}>Ver no mapa</button>
-          <button class="btn ghost sm" data-coletas-site="${s.id}">Coletas</button>
-          <button class="btn ghost sm" data-editar-site="${s.id}">Editar</button></td></tr>`;
-    }).join("")
-    : `<tr><td class="empty" style="border:0">Nenhuma localidade ainda — use “+ Localidade”, busque pelo nome ou clique no mapa.</td></tr>`;
-  $("#mapa-filtro-hemi").checked = !mapaSoHemiptera;
-  $("#mapa-celula").value = String(getMapaCelula());
+  $("#sites-tabela").innerHTML = sites.length
+    ? `<tr><th>Localidade</th><th>Estágio</th><th class="num">Prioridade</th><th class="num">${mapaSoHemiptera ? "Hemiptera" : "Coletas"}</th><th class="num">Raio</th><th></th></tr>`
+      + sites.map(s => {
+        const n = contagem.get(s.id) || 0;
+        const stage = stages.get(s.id) || siteStageForMap(s, n);
+        const sc = scores.get(s.id) || null;
+        const prox = proximaViagem(s.id);
+        const m = n > 0 ? porModo(s) : null;
+        const ligadas = m ? [m.coordenada && `${m.coordenada} coord.`, m.texto && `${m.texto} texto`, m.manual && `${m.manual} manual`].filter(Boolean).join(" · ") : "";
+        const ps = coordPar(s.lat, s.lon);
+        const semCoord = !ps;
+        const bioLbl = s.biogeog && BIOGEOG_MAP.get(s.biogeog) ? BIOGEOG_MAP.get(s.biogeog) : "";
+        const sitExtra = prox
+          ? `<div class="coords" style="margin-top:3px;">viagem ${prox.start ? fmtDate(prox.start) : "sem data"}</div>`
+          : "";
+        return `<tr>
+          <td>
+            <button type="button" class="link-btn" data-dossier-site="${esc(s.id)}" style="text-align:left;color:var(--ink-1);">${esc(s.name)}</button>
+            ${bioLbl ? ` <span class="tag-chip" style="margin-left:4px;">${esc(bioLbl)}</span>` : ""}
+            ${s.aliases ? `<div class="coords">${esc(s.aliases)}</div>` : ""}
+            ${semCoord ? `<div class="coords">⚠ sem coordenada</div>` : `<div class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)}</div>`}
+          </td>
+          <td>${stageBadgeHtml(stage)}${sitExtra}</td>
+          <td class="num">${n === 0 ? scorePillHtml(sc) : `<span class="coords">—</span>`}</td>
+          <td class="num">${n}${ligadas ? `<div class="coords">${esc(ligadas)}</div>` : ""}</td>
+          <td class="num">${+s.radius || SITE_RAIO_PADRAO} km</td>
+          <td class="num" style="white-space:nowrap;">
+            <button type="button" class="btn ghost sm" data-dossier-site="${esc(s.id)}">Dossiê</button>
+            <button type="button" class="btn ghost sm" data-ir-site="${esc(s.id)}" ${semCoord ? "disabled" : ""}>Mapa</button>
+            ${n > 0 ? `<button type="button" class="btn ghost sm" data-coletas-site="${esc(s.id)}">Ver coletas</button>` : ""}
+            <button type="button" class="btn ghost sm" data-editar-site="${esc(s.id)}">Editar</button>
+          </td></tr>`;
+      }).join("")
+    : `<tr><td class="empty" style="border:0">Nenhuma localidade ainda — use “+ Localidade”, clique no mapa ou carregue os modelos em Campo &amp; Viagens.</td></tr>`;
+
+  const cbHemi = $("#mapa-filtro-hemi");
+  if (cbHemi) cbHemi.checked = !mapaSoHemiptera;
+  const selCel = $("#mapa-celula");
+  if (selCel) selCel.value = String(getMapaCelula());
 }
 
 export function desenharDadosMapa() {
@@ -196,23 +285,55 @@ export function desenharDadosMapa() {
   cob.planejadas.forEach(k => ret(k, { color: "#3987e5", fillColor: "#3987e5", fillOpacity: 0.35 }, "Célula planejada (sem coletas ainda)"));
   cob.coletadas.forEach((n, k) => ret(k, { color: "#0ca30c", fillColor: "#0ca30c", fillOpacity: 0.45 }, `${n} ${n === 1 ? "coleta" : "coletas"} nesta célula`));
 
-  // localidades: círculo do raio + ponto central
+  // localidades: círculo do raio + ponto central com cor por estágio; clique abre Dossiê
   const contagem = contagemPorSite();
+  const covCtx = siteCoverageContext({ hemiOnly: mapaSoHemiptera });
+  const scores = new Map();
+  const stages = new Map();
+
   state.sites.forEach(s => {
+    const n = contagem.get(s.id) || 0;
+    const stage = siteStageForMap(s, n);
+    stages.set(s.id, stage);
+    const sc = n === 0 ? scoreCandidateSite(s, covCtx) : null;
+    if (sc) scores.set(s.id, sc);
+
     const ps = coordPar(s.lat, s.lon);
     if (!ps) return;
-    const n = contagem.get(s.id) || 0;
-    const prox = proximaViagem(s.id);
-    const cor = n ? "#0ca30c" : sitePlanejado(s) ? "#3987e5" : "#898781";
-    camadasDados.addLayer(window.L.circle(ps, { radius: (+s.radius || SITE_RAIO_PADRAO) * 1000, color: cor, weight: 1.5, fillOpacity: 0.08, interactive: false }));
-    const m = window.L.circleMarker(ps, { radius: 7, color: "#ffffff", weight: 2, fillColor: cor, fillOpacity: 1 });
-    m.bindTooltip(`${esc(s.name)} · ${n} ${n === 1 ? "coleta" : "coletas"}`, { direction: "top", offset: [0, -6] });
-    m.bindPopup(`<div class="pop"><b>${esc(s.name)}</b><br>${n} ${n === 1 ? "coleta" : "coletas"}${mapaSoHemiptera ? " em Hemiptera" : ""} ·
-      ${prox ? `viagem: ${esc(prox.title || "")}${prox.start ? " · " + fmtDate(prox.start) : ""}` : sitePlanejado(s) ? "planejada (sem viagem)" : n || siteVisitadoPorViagem(s) ? "visitada" : "registrada"}<br>
-      <button type="button" class="btn ghost sm" data-editar-site="${s.id}">Editar</button>
-      <button type="button" class="btn ghost sm" data-coletas-site="${s.id}">Ver coletas</button></div>`);
+    const cor = siteCorMapa(s, n, stage);
+    const stMeta = STAGE_MAP.get(stage);
+    const isCand = n === 0 && stage === "candidato";
+
+    camadasDados.addLayer(window.L.circle(ps, {
+      radius: (+s.radius || SITE_RAIO_PADRAO) * 1000,
+      color: cor,
+      weight: 1.5,
+      dashArray: isCand ? "5 4" : null,
+      fillOpacity: isCand ? 0.10 : 0.08,
+      interactive: false,
+    }));
+
+    const m = window.L.circleMarker(ps, {
+      radius: isCand ? 6.5 : 7,
+      color: "#ffffff",
+      weight: 2,
+      fillColor: cor,
+      fillOpacity: 1,
+    });
+    const tipParts = [
+      esc(s.name),
+      stMeta ? esc(stMeta.label) : "",
+      n > 0 ? `${n} ${n === 1 ? "coleta" : "coletas"}` : sc ? `prioridade ${sc.total}/100` : "",
+    ].filter(Boolean);
+    m.bindTooltip(`${tipParts.join(" · ")} (clique p/ dossiê)`, { direction: "top", offset: [0, -6] });
+    m.on("click", e => {
+      window.L.DomEvent.stopPropagation(e);
+      if (e.originalEvent) e.originalEvent._phdMarkerHandled = true;
+      openSiteDossier(s.id);
+    });
     camadasDados.addLayer(m);
   });
+
   // coletas com coordenada própria
   coletasDoMapa().forEach(c => {
     const pc = coordPar(c.lat, c.lon);
@@ -221,15 +342,19 @@ export function desenharDadosMapa() {
     d.bindTooltip(`${esc(c.code || "")} · ${esc(c.currentId || "sem ID")}${c.host ? " · " + esc(c.host) : ""}`, { direction: "top" });
     camadasDados.addLayer(d);
   });
+
   lacunasAtuais = rankLacunas(cob.tam);
   if (mapaMostrarLacunas) lacunasAtuais.forEach((l, i) => {
     const m = window.L.marker([l.lat, l.lon], { icon: window.L.divIcon({ className: "lacuna-icone", html: `<span>${i + 1}</span>`, iconSize: [24, 24] }) });
-    m.bindPopup(`<div class="pop"><b>Lacuna ${i + 1}</b>${descreverLacuna(l)}
-      <button type="button" class="btn primary sm" data-planejar-lacuna="${i}">Planejar viagem aqui</button></div>`);
+    m.bindPopup(`<div class="pop"><b>Lacuna ${i + 1} — ${esc(nomeLacunaCap(l))}</b>${descreverLacuna(l)}
+      <div style="display:flex;flex-wrap:wrap;gap:4px;">
+        <button type="button" class="btn primary sm" data-salvar-candidato-lacuna="${i}">+ Salvar como candidato</button>
+        <button type="button" class="btn ghost sm" data-planejar-lacuna="${i}">Planejar viagem aqui</button>
+      </div></div>`);
     camadasDados.addLayer(m);
   });
   if (marcadorEu) marcadorEu.addTo(camadasDados);
-  renderResumoMapa(cob, contagem);
+  renderResumoMapa(cob, contagem, scores, stages);
   renderLacunas();
 }
 
@@ -304,18 +429,21 @@ export async function iniciarMapa() {
     L.geoJSON(g.limite, { style: { color: "#fab219", weight: 2.2, fillColor: "#fab219", fillOpacity: 0.06 }, interactive: false }).addTo(mapa);
     camadasDados = L.layerGroup().addTo(mapa);
 
-    // clique no mapa: oferece criar localidade ali
-    mapa.on("click", e => {
+    // clique ou clique direito no mapa: oferece salvar candidato, planejar viagem ou criar localidade
+    const abrirPopupCriacao = e => {
+      if (e.originalEvent?._phdMarkerHandled) return;
       const lat = e.latlng.lat.toFixed(5), lon = e.latlng.lng.toFixed(5);
-      L.popup().setLatLng(e.latlng).setContent(`<div class="pop">${lat}, ${lon}<br>
-        <button type="button" class="btn primary sm" data-nova-site="${lat},${lon}">+ Localidade aqui</button></div>`).openOn(mapa);
-    });
-    $("#mapa-area").addEventListener("click", e => {
-      const b = e.target.closest("[data-nova-site]");
-      if (!b) return;
-      const [lat, lon] = b.dataset.novaSite.split(",");
-      mapa.closePopup();
-      editarSite(null, { lat, lon });
+      L.popup().setLatLng(e.latlng).setContent(`<div class="pop"><b>${lat}, ${lon}</b>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          <button type="button" class="btn primary sm" data-salvar-candidato-coord="${lat},${lon}">+ Salvar como candidato</button>
+          <button type="button" class="btn ghost sm" data-planejar-coord="${lat},${lon}">Planejar viagem aqui</button>
+          <button type="button" class="btn ghost sm" data-nova-site="${lat},${lon}">+ Localidade</button>
+        </div></div>`).openOn(mapa);
+    };
+    mapa.on("click", abrirPopupCriacao);
+    mapa.on("contextmenu", e => {
+      L.DomEvent.preventDefault(e);
+      abrirPopupCriacao(e);
     });
   }
   enquadrarMapa();
@@ -331,83 +459,6 @@ function onShowMapa() {
   enquadrarMapa();
 }
 
-/* ---- localidades: criar / editar ---- */
-function siteFields() {
-  return [
-    { key: "name", label: "Nome da localidade (ex.: Reserva Ducke)", required: true },
-    { key: "buscar", label: "🔎 Buscar coordenada pelo nome (OpenStreetMap)", type: "button", status: true },
-    { key: "aliases", label: "Outros nomes, separados por vírgula — usados para ligar coletas pelo texto (ex.: ducke, rfad)" },
-    { key: "lat", label: "Latitude", half: true, inputmode: "decimal" },
-    { key: "lon", label: "Longitude", half: true, inputmode: "decimal" },
-    { key: "gps", label: "📍 Usar o GPS do aparelho", type: "button", status: true },
-    { key: "radius", label: "Raio da localidade (km)", half: true, inputmode: "decimal", default: String(SITE_RAIO_PADRAO) },
-    { key: "plan", label: "Planejamento", type: "select", half: true, options: [["", "Pelas viagens de campo"], ["planejada", "Planejada (ideia, ainda sem viagem)"]] },
-    { key: "notes", label: "Notas (acesso, logística, permissões…)", type: "textarea" },
-  ];
-}
-
-async function buscarLugar() {
-  const nome = $("#modal-fields [name=name]")?.value.trim();
-  const st = $('#modal-fields [data-status="buscar"]');
-  const msg = t => { if (st) st.textContent = t; };
-  if (!nome) { msg("escreva o nome primeiro"); return; }
-  msg("buscando…");
-  try {
-    const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=pt-BR"
-      + "&countrycodes=br,co,pe,bo,ec,ve,gy,sr,gf&q=" + encodeURIComponent(nome);
-    const r = await (await fetch(url, { headers: { Accept: "application/json" } })).json();
-    if (!r.length) { msg("não encontrado — tente outro nome, o GPS ou clique no mapa"); return; }
-    $("#modal-fields [name=lat]").value = (+r[0].lat).toFixed(5);
-    $("#modal-fields [name=lon]").value = (+r[0].lon).toFixed(5);
-    msg("✓ " + r[0].display_name.split(",").slice(0, 3).join(","));
-  } catch { msg("sem conexão para buscar — use o GPS ou digite a coordenada"); }
-}
-
-export function editarSite(id, inicial = {}) {
-  const s = id ? state.sites.find(x => x.id === id) : null;
-  const nomeAntigo = s?.name || "";
-  openModal({
-    title: s ? "Editar localidade" : "Nova localidade de campo",
-    fields: siteFields(),
-    values: s || inicial,
-    dirtyLists: ["sites"],
-    saveViews: ["mapa", "trip", "coll", "dash"],
-    onAction: act => { if (act === "buscar") buscarLugar(); else if (act === "gps") capturarGPS(); },
-    onSave: d => {
-      const dados = {
-        ...d,
-        name: String(d.name || "").trim(),
-        lat: normCell({ norm: "coord" }, d.lat),
-        lon: normCell({ norm: "coord" }, d.lon),
-        radius: String(Math.max(0.1, parseFloat(String(d.radius).replace(",", ".")) || SITE_RAIO_PADRAO)),
-      };
-      if (!dados.name) { toast("Preencha o nome da localidade."); return false; }
-      if (s) {
-        Object.assign(s, dados);
-        // coletas ligadas manualmente acompanham a troca de nome
-        if (nomeAntigo && normTxt(nomeAntigo) !== normTxt(dados.name)) {
-          state.collections.forEach(c => {
-            if (c.siteId === s.id || normTxt(c.site) === normTxt(nomeAntigo)) {
-              c.site = dados.name;
-            }
-          });
-        }
-      } else {
-        state.sites.push({ id: uid(), ...dados });
-      }
-    },
-    onDelete: s ? () => {
-      state.sites = state.sites.filter(x => x.id !== s.id);
-      state.collections.forEach(c => {
-        if (c.siteId === s.id || normTxt(c.site) === normTxt(s.name)) {
-          c.site = "";
-          if (c.siteId === s.id) c.siteId = "";
-        }
-      });
-    } : null,
-  });
-}
-
 function verColetasDoSite(id) {
   const s = state.sites.find(x => x.id === id);
   if (!s) return;
@@ -419,42 +470,104 @@ function verColetasDoSite(id) {
   switchView("coll");
 }
 
+function salvarCandidatoDaLacuna(lac) {
+  if (!lac) return;
+  const perto = nomeLacunaCap(lac);
+  const notas = `Lacuna algorítmica: a ${kmTxt(lac.dGap)} da área amostrada mais próxima`
+    + (lac.rio ? `; rio ${lac.rio} a ${kmTxt(lac.dRio)}` : "")
+    + (lac.cidade ? `; ${lac.cidade} a ${kmTxt(lac.dCid)}.` : ".");
+  openSiteEditor({
+    name: `Lacuna — ${perto}`,
+    lat: lac.lat.toFixed(4),
+    lon: lac.lon.toFixed(4),
+    stage: "candidato",
+    radius: 15,
+    notes: notas,
+  });
+}
+
+function vincularSiteAoSalvarViagem({ name, lat, lon, radius }) {
+  const prevTripIds = new Set(state.trips.map(t => t.id));
+  const unsub = onSave(({ dirtyLists }) => {
+    if (!dirtyLists?.includes("trips")) return;
+    unsub();
+    const added = state.trips.find(t => t && !prevTripIds.has(t.id));
+    if (!added || (Array.isArray(added.siteIds) && added.siteIds.length)) return;
+    const site = {
+      id: uid(),
+      name,
+      aliases: "",
+      lat: Number(lat).toFixed(4),
+      lon: Number(lon).toFixed(4),
+      radius: String(radius),
+      stage: added.status === "planejada" || added.status === "confirmada" ? "agendada" : "candidato",
+      plan: "",
+    };
+    state.sites.push(site);
+    added.siteIds = [site.id];
+    added.siteIdsManual = true;
+    save({ dirtyLists: ["sites", "trips"], views: ["mapa", "trip", "dash"] });
+    markDirty(["mapa", "trip", "dash"]);
+    renderDirty();
+    toast(`Viagem e localidade “${site.name}” criadas em Campo & Viagens.`);
+  });
+  const dlg = $("#modal")?.open ? $("#modal") : $("#dossier-modal");
+  dlg?.addEventListener("close", () => setTimeout(unsub, 0), { once: true });
+}
+
 function planejarNaLacuna(lac) {
   if (!lac) return;
   const perto = nomeLacuna(lac);
   const tam = getMapaCelula();
-  openModal({
-    title: "Planejar viagem para a lacuna",
-    fields: tripFields(),
-    values: {
-      type: "campo",
-      status: "ideia",
-      title: `Expedição — lacuna ${perto}`.trim(),
-      location: [lac.cidade, lac.rio ? `rio ${lac.rio}` : ""].filter(Boolean).join(", "),
-      notes: `Lacuna de amostragem: a ${kmTxt(lac.dGap)} da área amostrada mais próxima`
-        + (lac.rio ? `; rio ${lac.rio} a ${kmTxt(lac.dRio)}` : "")
-        + (lac.cidade ? `; ${lac.cidade} a ${kmTxt(lac.dCid)}.` : "."),
-      siteIds: [],
-    },
-    dirtyLists: ["sites", "trips"],
-    saveViews: ["mapa", "trip", "dash"],
-    onSave: d => {
-      const title = String(d.title || "").trim();
-      if (!title) { toast("Preencha o título da viagem."); return false; }
-      const site = {
-        id: uid(),
-        name: `Lacuna — ${perto}`,
-        aliases: "",
-        lat: lac.lat.toFixed(4),
-        lon: lac.lon.toFixed(4),
-        radius: String(Math.round(tam * 55 / 2)),
-        plan: "",
-      };
-      state.sites.push(site);
-      state.trips.push({ id: uid(), sisbio: false, sisgen: false, ...d, title, siteIds: [...(d.siteIds || []), site.id] });
-      toast(`Viagem e localidade “${site.name}” criadas em Campo & Viagens.`);
-    },
+  const nearby = state.sites.find(s => {
+    const ps = coordPar(s.lat, s.lon);
+    return ps && distKm(lac.lat, lac.lon, ps[0], ps[1]) <= Math.max(15, +s.radius || SITE_RAIO_PADRAO);
   });
+  openTripEditor(null, {
+    type: "campo",
+    status: "planejada",
+    budgetBucket: "campo",
+    title: `Expedição — lacuna ${perto}`.trim(),
+    location: [lac.cidade, lac.rio ? `rio ${lac.rio}` : ""].filter(Boolean).join(", "),
+    siteIds: nearby ? [nearby.id] : [],
+    notes: `Lacuna de amostragem: a ${kmTxt(lac.dGap)} da área amostrada mais próxima`
+      + (lac.rio ? `; rio ${lac.rio} a ${kmTxt(lac.dRio)}` : "")
+      + (lac.cidade ? `; ${lac.cidade} a ${kmTxt(lac.dCid)}.` : "."),
+  });
+  if (!nearby) {
+    vincularSiteAoSalvarViagem({
+      name: `Lacuna — ${nomeLacunaCap(lac)}`,
+      lat: lac.lat,
+      lon: lac.lon,
+      radius: Math.max(15, Math.round(tam * 55 / 2)),
+    });
+  }
+}
+
+function planejarNaCoordenada(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const nearby = state.sites.find(s => {
+    const ps = coordPar(s.lat, s.lon);
+    return ps && distKm(lat, lon, ps[0], ps[1]) <= Math.max(15, +s.radius || SITE_RAIO_PADRAO);
+  });
+  const coordTxt = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  openTripEditor(null, {
+    type: "campo",
+    status: "planejada",
+    budgetBucket: "campo",
+    title: nearby ? `Expedição — ${nearby.name}` : `Expedição — ${coordTxt}`,
+    location: nearby ? nearby.name : coordTxt,
+    siteIds: nearby ? [nearby.id] : [],
+    notes: `Coordenada selecionada no mapa: ${coordTxt}.`,
+  });
+  if (!nearby) {
+    vincularSiteAoSalvarViagem({
+      name: `Ponto ${coordTxt}`,
+      lat,
+      lon,
+      radius: 15,
+    });
+  }
 }
 
 export function verViagemNoMapa(tripId) {
@@ -480,7 +593,7 @@ export function initMapa() {
 
   registerView("mapa", renderMapa, { onShow: onShowMapa });
 
-  $("#btn-nova-site")?.addEventListener("click", () => editarSite(null));
+  $("#btn-nova-site")?.addEventListener("click", () => openSiteEditor(null));
 
   $("#mapa-filtro-hemi")?.addEventListener("change", e => {
     mapaSoHemiptera = !e.target.checked;
@@ -525,7 +638,8 @@ export function initMapa() {
     }, { enableHighAccuracy: true, timeout: 20000 });
   });
 
-  document.addEventListener("click", e => {
+  // Ações locais da aba Mapa (escopadas em #view-mapa para não duplicar cliques em Campo & Viagens)
+  $("#view-mapa")?.addEventListener("click", e => {
     const doss = e.target.closest("[data-dossier-site]");
     if (doss) { mapa?.closePopup(); openSiteDossier(doss.dataset.dossierSite); return; }
     const ed = e.target.closest("[data-editar-site]");
@@ -539,9 +653,27 @@ export function initMapa() {
       if (ps) { mapa.setView(ps, 11); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
       return;
     }
-    if (e.target.closest("[data-ir-lacunas]")) {
-      switchView("mapa");
-      setTimeout(() => $("#lacunas-titulo")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+    const candLac = e.target.closest("[data-salvar-candidato-lacuna]");
+    if (candLac) { mapa?.closePopup(); salvarCandidatoDaLacuna(lacunasAtuais[+candLac.dataset.salvarCandidatoLacuna]); return; }
+    const candCoord = e.target.closest("[data-salvar-candidato-coord]");
+    if (candCoord) {
+      const [lat, lon] = candCoord.dataset.salvarCandidatoCoord.split(",");
+      mapa?.closePopup();
+      openSiteEditor({ name: "", lat, lon, stage: "candidato", radius: 15 });
+      return;
+    }
+    const planCoord = e.target.closest("[data-planejar-coord]");
+    if (planCoord) {
+      const [lat, lon] = planCoord.dataset.planejarCoord.split(",");
+      mapa?.closePopup();
+      planejarNaCoordenada(Number(lat), Number(lon));
+      return;
+    }
+    const novaSite = e.target.closest("[data-nova-site]");
+    if (novaSite) {
+      const [lat, lon] = novaSite.dataset.novaSite.split(",");
+      mapa?.closePopup();
+      openSiteEditor({ lat, lon });
       return;
     }
     const lac = e.target.closest("[data-planejar-lacuna]");
@@ -550,9 +682,18 @@ export function initMapa() {
     if (verLac && mapa) {
       const l = lacunasAtuais[+verLac.dataset.verLacuna];
       if (l) { mapa.setView([l.lat, l.lon], 8); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    }
+  });
+
+  // Atalhos entre abas (Campo & Viagens → Mapa)
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-ir-lacunas]")) {
+      switchView("mapa");
+      setTimeout(() => $("#lacunas-titulo")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
       return;
     }
     const vm = e.target.closest("[data-mapa-viagem]");
     if (vm) verViagemNoMapa(vm.dataset.mapaViagem);
   });
 }
+
