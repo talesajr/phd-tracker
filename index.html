@@ -228,12 +228,16 @@
 
   /* ---- modal ---- */
   dialog {
+    margin: auto;
     border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); color: var(--ink-1);
-    padding: 0; width: min(560px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+    padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.25);
   }
+  dialog[open] { display: flex; flex-direction: column; }
   dialog::backdrop { background: rgba(0,0,0,0.35); }
-  .modal-head { padding: 16px 20px 0; font-size: 16px; font-weight: 650; }
-  .modal-body { padding: 14px 20px; display: grid; gap: 12px; }
+  #modal-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  .modal-head { padding: 16px 20px 10px; font-size: 16px; font-weight: 650; flex: 0 0 auto; }
+  .modal-body { padding: 10px 20px 14px; display: grid; gap: 12px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
   .modal-body .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 520px) { .modal-body .row2 { grid-template-columns: 1fr; } }
   .field label { display: block; font-size: 12px; font-weight: 650; color: var(--ink-2); margin-bottom: 4px; }
@@ -242,13 +246,14 @@
     border: 1px solid var(--border); border-radius: 8px; background: var(--page); color: var(--ink-1);
   }
   .field textarea { min-height: 70px; resize: vertical; }
-  .modal-foot { padding: 6px 20px 18px; display: flex; gap: 8px; justify-content: flex-end; }
+  .modal-foot { padding: 12px 20px 16px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; flex: 0 0 auto; }
   .modal-foot .left { margin-right: auto; }
 
   .empty { color: var(--muted); font-size: 13px; padding: 18px; text-align: center; border: 1px dashed var(--baseline); border-radius: 10px; }
 
   /* ---- coletas ---- */
   .collbar { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
+  .toggle-pill[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--surface-1); }
   .seg button {
     appearance: none; border: 0; background: transparent; font-family: inherit; font-size: 13px;
@@ -457,9 +462,16 @@
   .login-card h2 { font-size: 20px; font-weight: 650; text-align: center; }
   .login-card p { font-size: 13px; color: var(--ink-2); text-align: center; margin-top: -6px; }
   .login-error { font-size: 13px; color: var(--critical); text-align: center; }
-  .sync-badge { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .sync-badge {
+    appearance: none; background: transparent; border: 1px solid transparent; border-radius: 7px;
+    padding: 4px 8px; cursor: pointer; font-family: inherit;
+    font-size: 12px; color: var(--muted); white-space: nowrap;
+  }
+  .sync-badge:hover { background: var(--page); border-color: var(--border); }
   .sync-badge.ok { color: var(--good-text); }
   .sync-badge.err { color: var(--serious); }
+  .blk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .blk-head h3.blk { margin: 0; }
 
   .dash-list { display: flex; flex-direction: column; gap: 10px; }
   .dash-item { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
@@ -489,10 +501,11 @@
   <div class="app-bar">
     <h1>🍄 Doutorado — <span class="sub">cronograma · coletas · financiamentos · manuscritos · campo</span></h1>
     <div class="spacer"></div>
-    <span class="sync-badge" id="sync-badge" style="display:none;"></span>
+    <button type="button" class="sync-badge" id="sync-badge" style="display:none;" title="Sincronizar agora"></button>
     <button class="iconbtn" id="btn-export" title="Baixar backup JSON">Exportar</button>
     <button class="iconbtn" id="btn-import" title="Restaurar backup JSON">Importar</button>
     <button class="iconbtn" id="btn-theme" title="Alternar tema">◐</button>
+    <button class="iconbtn" id="btn-login" title="Entrar na conta para sincronizar" style="display:none;">Entrar</button>
     <button class="iconbtn" id="btn-logout" title="Sair da conta" style="display:none;">Sair</button>
   </div>
   <nav class="tabs" id="tabs">
@@ -536,7 +549,10 @@
         <div class="dash-list" id="dash-acervo"></div>
       </div>
       <div class="card">
-        <h3 class="blk">Laboratório</h3>
+        <div class="blk-head">
+          <h3 class="blk">Laboratório</h3>
+          <label class="checkline" title="Mostrar apenas espécimes em Hemiptera (foco do projeto)"><input type="checkbox" id="dash-lab-hemi" checked> Só Hemiptera</label>
+        </div>
         <div class="dash-list" id="dash-lab"></div>
       </div>
     </div>
@@ -569,7 +585,7 @@
       <button class="btn ghost sm" id="btn-imp-coll">Importar planilha</button>
       <button class="btn ghost sm" id="btn-mat" title="Gera a seção Material examined das coletas visíveis ou selecionadas">Material examinado</button>
       <button class="btn ghost sm" id="btn-etq" title="Etiquetas de herbário (12 × 7 cm) em PDF A4 das coletas visíveis ou selecionadas">Etiquetas</button>
-      <button class="btn ghost sm" id="btn-csv-coll">Exportar CSV</button>
+      <button class="btn ghost sm" id="btn-csv-coll" title="Exportar CSV das coletas visíveis ou selecionadas">Exportar CSV</button>
       <button class="btn ghost sm" id="btn-dwc" title="CSV no padrão Darwin Core (GBIF, speciesLink) das coletas visíveis ou selecionadas">Darwin Core</button>
       <button class="btn primary sm" id="btn-add-coll">+ Nova coleta</button>
     </div>
@@ -583,6 +599,7 @@
         <button data-view="planilha" title="Editar direto nas células, como numa planilha">▦ Planilha</button>
       </div>
       <input type="search" id="coll-search" placeholder="Buscar por código, ID, hospedeiro, localidade…">
+      <button type="button" class="btn ghost sm toggle-pill" id="btn-coll-hemi" aria-pressed="false" title="Mostrar apenas registros em Hemiptera">Só Hemiptera</button>
       <button type="button" class="btn ghost sm" id="btn-qual">Qualidade</button>
     </div>
     <div class="coll-filtro" id="coll-filtro" hidden></div>
@@ -825,6 +842,9 @@ const BACKEND = FIREBASE.apiKey && FIREBASE.projectId ? "firebase"
   : SUPABASE.url && SUPABASE.key ? "supabase" : null;
 const API_ON = BACKEND !== null;
 const TOKEN_KEY = "phd-tracker-session";
+const RESTORE_KEY = "phd-tracker-restore-pending";
+const PRE_RESTORE_KEY = "phd-tracker-backup-pre-restore";
+const LAST_SYNC_KEY = "phd-last-sync";
 const QUARTERS = [];
 for (let y = 2026; y <= 2030; y++) for (let q = 1; q <= 4; q++) {
   if (y === 2026 && q < 3) continue;
@@ -835,6 +855,33 @@ const qLabel = k => k.replace("Q", " · Q").replace(/^(\d{4})/, "$1").split(" ·
 const uid = () => Math.random().toString(36).slice(2, 9);
 /* Data de hoje no fuso do aparelho (toISOString usa UTC: em Manaus, depois das 20h já seria amanhã). */
 const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+/* Escrita segura no localStorage: não interrompe o app nem a sincronização se a cota encher. */
+function lsSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+    return true;
+  } catch (e) {
+    // cota apertada: libera o backup antigo da migração e tenta mais uma vez
+    try {
+      if (key !== "phd-tracker-backup-pre-mescla" && localStorage.getItem("phd-tracker-backup-pre-mescla")) {
+        localStorage.removeItem("phd-tracker-backup-pre-mescla");
+        localStorage.setItem(key, val);
+        return true;
+      }
+      if (key === LS_KEY && localStorage.getItem(PRE_RESTORE_KEY)) {
+        localStorage.removeItem(PRE_RESTORE_KEY);
+        localStorage.setItem(key, val);
+        return true;
+      }
+    } catch {}
+    console.warn("Falha ao gravar no armazenamento local (" + key + "):", e);
+    if (key === LS_KEY && typeof setSync === "function") {
+      setSync("err", "⚠ armazenamento local cheio — exporte backup");
+    }
+    return false;
+  }
+}
 
 function seed() {
   /* O app nasce vazio: os dados ficam no backend (atrás do login)
@@ -909,14 +956,14 @@ function load() {
     if (raw) return JSON.parse(raw);
   } catch (e) { console.warn("Falha ao carregar dados salvos:", e); }
   const s = seed();
-  localStorage.setItem(LS_KEY, JSON.stringify(s));
+  lsSet(LS_KEY, JSON.stringify(s));
   return s;
 }
 /* Cópia de segurança automática antes da primeira mesclagem por registro. */
 (function backupAntesDaMigracao() {
   const K = "phd-tracker-backup-pre-mescla";
   try {
-    if (!localStorage.getItem(K) && !state._mergeV) localStorage.setItem(K, JSON.stringify(state));
+    if (!localStorage.getItem(K) && !state._mergeV) lsSet(K, JSON.stringify(state));
   } catch { /* sem espaço: segue sem a cópia */ }
 })();
 /* Base local ainda no formato antigo (antes da mesclagem por registro)? Na primeira
@@ -946,22 +993,43 @@ function stampChanges() {
 function save() {
   stampChanges();
   state._updatedAt = Date.now();
-  localStorage.setItem(LS_KEY, JSON.stringify(state));
+  lsSet(LS_KEY, JSON.stringify(state));
   if (API_ON && getSession()) scheduleSync();
+}
+/* Restauração pendente: persistida em localStorage para não se perder offline/recarregando
+ * antes que a nuvem confirme o recebimento. */
+let restauracaoPendente = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RESTORE_KEY) || "null");
+    if (raw && Array.isArray(raw.ids) && typeof raw.em === "number") {
+      return { ids: new Set(raw.ids), em: raw.em };
+    }
+  } catch {}
+  return null;
+})();
+function salvarRestauracaoPendente() {
+  if (!restauracaoPendente) { try { localStorage.removeItem(RESTORE_KEY); } catch {} return; }
+  lsSet(RESTORE_KEY, JSON.stringify({ ids: [...restauracaoPendente.ids], em: restauracaoPendente.em }));
+}
+function limparRestauracaoPendente() {
+  if (!restauracaoPendente) return;
+  restauracaoPendente = null;
+  try { localStorage.removeItem(RESTORE_KEY); } catch {}
 }
 /* Substitui o estado inteiro (ex.: restaurar backup) mantendo as marcas coerentes. */
 function replaceState(novo) {
   state = normalizeState(novo);
   state._mergeV = 1;
+  LISTS.forEach(k => state[k].forEach(it => { if (it && typeof it === "object" && !it.id) it.id = uid(); }));
   stampChanges(); // o que sumiu em relação ao que havia vira exclusão
   // restaurar backup = o backup vence: todos os itens ganham carimbo de agora
   const agora = Date.now();
   LISTS.forEach(k => state[k].forEach(it => { if (it && it.id) { it._u = agora; delete state._deleted[it.id]; } }));
   // na próxima sincronização, o que estiver na nuvem e não no backup também sai
   restauracaoPendente = { ids: new Set(LISTS.flatMap(k => state[k].map(it => it.id))), em: agora };
+  salvarRestauracaoPendente();
   save();
 }
-let restauracaoPendente = null;
 function aplicarRestauracao(remote) {
   if (!restauracaoPendente || !remote) return;
   const { ids, em } = restauracaoPendente;
@@ -969,8 +1037,7 @@ function aplicarRestauracao(remote) {
     // só remove o que já existia antes da restauração (edições feitas depois continuam valendo)
     if (it && it.id && !ids.has(it.id) && (it._u || 0) <= em) state._deleted[it.id] = em;
   }));
-  restauracaoPendente = null;
-  localStorage.setItem(LS_KEY, JSON.stringify(state));
+  lsSet(LS_KEY, JSON.stringify(state));
 }
 
 /* ================= sincronização =================
@@ -997,10 +1064,10 @@ const BACKENDS = {
         headers: { "Content-Type": "application/json", apikey: SUPABASE.key },
         body: JSON.stringify({ refresh_token: s.refresh_token }),
       });
-      if (!r.ok) return null;
+      if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json();
-      return { access_token: j.access_token, refresh_token: j.refresh_token,
-        uid: j.user?.id || s.uid, exp: Date.now() + (+j.expires_in || 3600) * 1000 };
+      return { ok: true, session: { access_token: j.access_token, refresh_token: j.refresh_token,
+        uid: j.user?.id || s.uid, exp: Date.now() + (+j.expires_in || 3600) * 1000 } };
     },
     async load(s) {
       const r = await fetch(`${SUPABASE.url}/rest/v1/app_state?select=data&user_id=eq.${s.uid}`, {
@@ -1047,10 +1114,10 @@ const BACKENDS = {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: s.refresh_token }),
       });
-      if (!r.ok) return null;
+      if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json();
-      return { access_token: j.id_token, refresh_token: j.refresh_token,
-        uid: j.user_id || s.uid, exp: Date.now() + (+j.expires_in || 3600) * 1000 };
+      return { ok: true, session: { access_token: j.id_token, refresh_token: j.refresh_token,
+        uid: j.user_id || s.uid, exp: Date.now() + (+j.expires_in || 3600) * 1000 } };
     },
     async load(s) {
       const r = await fetch(this.doc(s.uid), { headers: { Authorization: "Bearer " + s.access_token } });
@@ -1089,44 +1156,111 @@ const api = BACKENDS[BACKEND];
 const DOC_LIMIT = 900_000; // Firestore aceita 1 MiB por documento; paramos antes disso
 
 let syncTimer = null;
+let syncRetryTimer = null;
+let syncRetryCount = 0;
+let lastSyncStatus = "";
+let lastSyncedAt = (() => { try { return Number(localStorage.getItem(LAST_SYNC_KEY)) || 0; } catch { return 0; } })();
+const SYNC_BACKOFF_BASE = 5000;
+const SYNC_BACKOFF_MAX = 300000;
+
+function clearRetry() {
+  clearTimeout(syncRetryTimer);
+  syncRetryTimer = null;
+  syncRetryCount = 0;
+}
+function scheduleRetry() {
+  if (!API_ON || !getSession() || syncRetryTimer) return;
+  const delay = Math.min(SYNC_BACKOFF_MAX, SYNC_BACKOFF_BASE * (2 ** Math.min(syncRetryCount, 6)));
+  syncRetryCount++;
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    if (navigator.onLine !== false && getSession()) pushState();
+  }, delay);
+}
+function fmtHoraSync(ts) {
+  if (!ts) return "";
+  const d = new Date(ts), agora = new Date();
+  const hhmm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const mesmoDia = d.getFullYear() === agora.getFullYear() && d.getMonth() === agora.getMonth() && d.getDate() === agora.getDate();
+  return mesmoDia ? hhmm : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) + " " + hhmm;
+}
 function getSession() {
   try { return JSON.parse(localStorage.getItem(TOKEN_KEY)) || null; } catch { return null; }
 }
-function saveSession(sess) { localStorage.setItem(TOKEN_KEY, JSON.stringify(sess)); }
+function saveSession(sess) { lsSet(TOKEN_KEY, JSON.stringify(sess)); }
 function setSync(status, texto) {
   const b = document.querySelector("#sync-badge");
+  if (!b) return;
+  lastSyncStatus = status;
   if (!API_ON) { b.style.display = "none"; return; }
   b.style.display = "";
   b.className = "sync-badge " + (status === "ok" ? "ok" : status === "err" ? "err" : "");
+  if (status === "ok") {
+    lastSyncedAt = Date.now();
+    lsSet(LAST_SYNC_KEY, String(lastSyncedAt));
+    clearRetry();
+  }
+  const logado = !!getSession();
+  const ultima = lastSyncedAt ? ` · última: ${fmtHoraSync(lastSyncedAt)}` : "";
+  if (!logado) {
+    b.textContent = texto || "⚠ offline · Entrar";
+    b.title = "Modo offline (sem conta) — clique para entrar e sincronizar";
+    return;
+  }
   b.textContent = texto || (status === "ok" ? "☁ salvo"
     : status === "err" ? "⚠ offline — salvo localmente" : "☁ sincronizando…");
+  b.title = `Sincronizar agora${ultima}`;
 }
 function scheduleSync() {
   clearTimeout(syncTimer);
+  clearRetry();
   setSync("pending");
   syncTimer = setTimeout(pushState, 1500);
 }
 /* Renova o token quando falta menos de 1 min (ou quando a sessão é antiga e não tem validade). */
 async function ensureFresh(s) {
-  if (s.exp && s.exp - Date.now() > 60000) return s;
-  if (!s.refresh_token) return s;
+  if (s.exp && s.exp - Date.now() > 60000) return { ok: true, session: s };
+  if (!s.refresh_token) return { ok: true, session: s };
   try {
-    const ns = await api.refresh(s);
-    if (!ns) { localStorage.removeItem(TOKEN_KEY); return null; }
-    saveSession(ns);
-    return ns;
-  } catch { return s; } // sem rede: tenta com o token atual
+    const res = await api.refresh(s);
+    if (res && res.ok && res.session) {
+      saveSession(res.session);
+      return { ok: true, session: res.session };
+    }
+    // só limpa a sessão se o token de renovação foi de fato rejeitado (400/401); erros 5xx/rede preservam o login
+    if (res && (res.status === 400 || res.status === 401)) {
+      localStorage.removeItem(TOKEN_KEY);
+      return { ok: false, status: 401 };
+    }
+    // erro temporário (5xx, 429): se o access_token já expirou, evita chamada condenada ao backend
+    if (s.exp && s.exp <= Date.now()) return { ok: false, status: res?.status || 0, transient: true };
+    return { ok: true, session: s };
+  } catch {
+    if (s.exp && s.exp <= Date.now()) return { ok: false, status: 0, transient: true };
+    return { ok: true, session: s }; // sem rede mas ainda dentro da janela: tenta com o token atual
+  }
 }
 /* Executa uma chamada garantindo token válido, com uma nova tentativa se ele for recusado. */
 async function callApi(fn) {
   let s = getSession();
   if (!s) return { ok: false, status: 401 };
-  s = await ensureFresh(s);
-  if (!s) return { ok: false, status: 401 };
+  const fresh = await ensureFresh(s);
+  if (!fresh.ok) return { ok: false, status: fresh.status ?? 0, transient: !!fresh.transient };
+  s = fresh.session;
   let res = await fn(s);
   if (res.status === 401 || res.status === 403) {
-    const ns = await api.refresh(s).catch(() => null);
-    if (ns) { saveSession(ns); res = await fn(ns); }
+    if (!s.refresh_token) return res;
+    const ref = await api.refresh(s).catch(() => null);
+    if (ref && ref.ok && ref.session) {
+      saveSession(ref.session);
+      res = await fn(ref.session);
+    } else if (ref && (ref.status === 400 || ref.status === 401)) {
+      localStorage.removeItem(TOKEN_KEY);
+      return { ok: false, status: 401 };
+    } else {
+      // erro temporário (5xx, 429 ou sem rede) ao renovar token: não trata como logout (401)
+      return { ok: false, status: ref?.status || 0, transient: true };
+    }
   }
   return res;
 }
@@ -1154,7 +1288,7 @@ function adopt(merged) {
   adocaoPendente = false;
   state = normalizeState(merged);
   state._mergeV = 1;
-  localStorage.setItem(LS_KEY, JSON.stringify(state));
+  lsSet(LS_KEY, JSON.stringify(state));
   snapshotSaved();
   renderAll();
 }
@@ -1171,41 +1305,70 @@ async function pushState() {
   try {
     for (let tentativa = 0; tentativa < 4; tentativa++) {
       const lido = await callApi(s => api.load(s));
-      if (lido.status === 401) { localStorage.removeItem(TOKEN_KEY); showLogin(); return; }
-      if (!lido.ok) { setSync("err"); return; }
+      if (lido.status === 401) { localStorage.removeItem(TOKEN_KEY); clearRetry(); showLogin(); return; }
+      if (!lido.ok) { setSync("err"); scheduleRetry(); return; }
       const remote = lido.data ? normalizeState(lido.data) : null;
       aplicarRestauracao(remote);
       const merged = combine(remote);
       adopt(merged);
-      if (remote && sameData(merged, remote)) { setSync("ok"); return; } // nuvem já está igual
+      if (remote && sameData(merged, remote)) { limparRestauracaoPendente(); setSync("ok"); return; } // nuvem já está igual
       const tamanho = JSON.stringify(merged).length;
       if (tamanho > DOC_LIMIT) {
+        clearRetry();
         setSync("err", "⚠ base grande demais — use Exportar");
         console.warn(`Estado com ${tamanho} bytes excede o limite de ${DOC_LIMIT} para sincronizar.`);
         return;
       }
       const r = await callApi(s => api.saveState(s, merged, lido.version));
-      if (r.ok) { setSync("ok"); return; }
-      if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); showLogin(); return; }
-      if (!r.conflict) { setSync("err"); return; }
+      if (r.ok) { limparRestauracaoPendente(); setSync("ok"); return; }
+      if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); clearRetry(); showLogin(); return; }
+      if (!r.conflict) { setSync("err"); scheduleRetry(); return; }
       // outro aparelho gravou entre a leitura e a gravação: relê e mescla de novo
     }
     setSync("err");
-  } catch { setSync("err"); }
+    scheduleRetry();
+  } catch { setSync("err"); scheduleRetry(); }
   finally {
     pushing = false;
     if (pushAgain) { pushAgain = false; scheduleSync(); }
   }
 }
 
+window.addEventListener("online", () => {
+  if (API_ON && getSession()) { clearRetry(); setSync("pending"); pushState(); }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !API_ON || !getSession() || pushing) return;
+  if (lastSyncStatus !== "ok" || !lastSyncedAt || Date.now() - lastSyncedAt > 15000) {
+    clearRetry();
+    pushState();
+  }
+});
+
+let rotaInicialAplicada = false;
 function showLogin() {
   document.querySelector("#login-screen").style.display = "";
   document.querySelector("#login-error").style.display = "none";
 }
 function startApp() {
   document.querySelector("#login-screen").style.display = "none";
-  document.querySelector("#btn-logout").style.display = API_ON && getSession() ? "" : "none";
+  const logado = API_ON && !!getSession();
+  document.querySelector("#btn-logout").style.display = logado ? "" : "none";
+  document.querySelector("#btn-login").style.display = API_ON && !logado ? "" : "none";
+  if (API_ON && !logado) setSync("err");
   renderAll();
+  if (!rotaInicialAplicada) {
+    rotaInicialAplicada = true;
+    const h = location.hash.replace(/^#/, "");
+    if (VIEWS.has(h)) setView(h, { updateHash: false });
+    const acao = new URLSearchParams(location.search).get("acao");
+    if (acao === "nova-coleta") {
+      collSub = "mine";
+      setView("coll", { updateHash: false });
+      try { history.replaceState(null, "", location.pathname + "#coll"); } catch {}
+      setTimeout(() => $("#btn-add-coll")?.click(), 0);
+    }
+  }
 }
 async function boot() {
   if (!API_ON) { startApp(); return; }
@@ -1215,14 +1378,16 @@ async function boot() {
     if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); showLogin(); return; }
     if (!r.ok) throw new Error("falha ao carregar (" + r.status + ")");
     const remote = r.data ? normalizeState(r.data) : null;
+    aplicarRestauracao(remote);
     const merged = combine(remote);
     state = normalizeState(merged);
     state._mergeV = 1;
-    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    lsSet(LS_KEY, JSON.stringify(state));
     snapshotSaved();
     // nuvem vazia ou diferente do resultado da mescla: envia
-    if (!remote || !sameData(state, remote)) scheduleSync(); else setSync("ok");
-  } catch { setSync("err"); } // sem rede: segue com o cache local
+    if (!remote || !sameData(state, remote)) scheduleSync();
+    else { limparRestauracaoPendente(); setSync("ok"); }
+  } catch { setSync("err"); scheduleRetry(); } // sem rede: segue com o cache local
   startApp();
 }
 
@@ -1276,32 +1441,73 @@ const LAB_GENOMA = ["montado", "sequenciado", "enviado"];
 const LOCI = [["ssu", "SSU"], ["lsu", "LSU"], ["tef1", "TEF1-α"], ["rpb1", "RPB1"], ["rpb2", "RPB2"]];
 const COLL_TYPES = ["Fungo + hospedeiro + substrato", "Fungo + hospedeiro", "Apenas fungo", "Cultura viva", "Amostra de DNA/sílica", "Outra"];
 
-/* Fotos no Google Drive: se houver link salvo, usa ele; senão procura pelo código
+/* Fotos no Google Drive: se houver link http(s) salvo, usa ele; senão procura pelo código
  * (as pastas no Drive se chamam como a coleta, então a busca cai no lugar certo —
  * e ainda mostra as pastas de subamostras, tipo TAJ102A e TAJ102B). */
 const DRIVE_SEARCH = "https://drive.google.com/drive/search?q=";
+const isSafeHttpUrl = u => /^https?:\/\//i.test(String(u || "").trim());
 const photoUrl = c => {
   const link = String(c.photos || "").trim().split(/\s+·\s+/)[0];
-  if (link) return link;
+  if (link && isSafeHttpUrl(link)) return link;
   return c.code ? DRIVE_SEARCH + encodeURIComponent(String(c.code).trim()) : "";
 };
 
 /* ================= navegação ================= */
+const VIEWS = new Set(["dash", "cron", "coll", "fund", "manu", "trip", "mapa"]);
+function setView(view, { updateHash = true } = {}) {
+  if (!VIEWS.has(view)) view = "dash";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  document.querySelectorAll("section.view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+  if (updateHash && location.hash !== "#" + view) {
+    try { history.pushState(null, "", "#" + view); } catch { location.hash = view; }
+  }
+  if (view === "mapa") iniciarMapa();
+}
 $("#tabs").addEventListener("click", e => {
   const btn = e.target.closest("button"); if (!btn) return;
-  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b === btn));
-  document.querySelectorAll("section.view").forEach(v => v.classList.toggle("active", v.id === "view-" + btn.dataset.view));
-  if (btn.dataset.view === "mapa") iniciarMapa();
+  setView(btn.dataset.view);
 });
+const sincronizarHash = () => {
+  const v = location.hash.replace(/^#/, "");
+  setView(VIEWS.has(v) ? v : "dash", { updateHash: false });
+};
+window.addEventListener("hashchange", sincronizarHash);
+window.addEventListener("popstate", sincronizarHash);
 
 /* ================= tema ================= */
+function aplicarTema(tema) {
+  const root = document.documentElement;
+  if (tema === "light" || tema === "dark") {
+    root.dataset.theme = tema;
+    document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+      m.content = tema === "dark" ? "#1a1a19" : "#fcfcfb";
+    });
+  }
+}
+(() => {
+  try {
+    const salvo = localStorage.getItem("phd-theme");
+    if (salvo === "light" || salvo === "dark") aplicarTema(salvo);
+  } catch {}
+})();
 $("#btn-theme").addEventListener("click", () => {
   const root = document.documentElement;
   const dark = getComputedStyle(root).colorScheme.includes("dark");
-  root.dataset.theme = dark ? "light" : "dark";
+  const next = dark ? "light" : "dark";
+  aplicarTema(next);
+  lsSet("phd-theme", next);
 });
 
-/* ================= login / logout ================= */
+/* ================= login / logout / sync badge ================= */
+$("#sync-badge").addEventListener("click", () => {
+  if (!API_ON) return;
+  if (!getSession()) { showLogin(); return; }
+  clearTimeout(syncTimer);
+  clearRetry();
+  setSync("pending");
+  pushState();
+});
+$("#btn-login").addEventListener("click", () => showLogin());
 $("#login-form").addEventListener("submit", async e => {
   e.preventDefault();
   const btn = $("#login-submit"), err = $("#login-error");
@@ -1328,16 +1534,32 @@ $("#login-form").addEventListener("submit", async e => {
 $("#login-offline").addEventListener("click", () => { setSync("err"); startApp(); });
 $("#btn-logout").addEventListener("click", () => {
   if (!confirm("Sair da conta? Os dados deste dispositivo continuam salvos localmente.")) return;
+  clearTimeout(syncTimer);
+  clearRetry();
   localStorage.removeItem(TOKEN_KEY);
   showLogin();
 });
 
 /* ================= export / import ================= */
+function validarBackup(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("estrutura inválida (esperado objeto JSON)");
+  if (!Array.isArray(data.activities) || !Array.isArray(data.manuscripts)) throw new Error("estrutura inválida (faltam listas principais)");
+  for (const k of LISTS) {
+    if (data[k] === undefined) continue;
+    if (!Array.isArray(data[k])) throw new Error(`lista “${k}” inválida`);
+    if (!data[k].every(it => it && typeof it === "object" && !Array.isArray(it))) {
+      throw new Error(`registro inválido em “${k}”`);
+    }
+  }
+  if (data._deleted !== undefined && (!data._deleted || typeof data._deleted !== "object" || Array.isArray(data._deleted))) {
+    throw new Error("mapa de exclusões inválido");
+  }
+}
 $("#btn-export").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `doutorado-backup-${new Date().toISOString().slice(0,10)}.json`;
+  a.download = `doutorado-backup-${hojeLocal()}.json`;
   a.click(); URL.revokeObjectURL(a.href);
 });
 $("#btn-import").addEventListener("click", () => {
@@ -1348,9 +1570,19 @@ $("#btn-import").addEventListener("click", () => {
     f.text().then(txt => {
       try {
         const data = JSON.parse(txt);
-        if (!data.activities || !data.manuscripts) throw new Error("estrutura inválida");
-        if (!confirm("Restaurar este backup? Ele substitui os dados atuais em todos os aparelhos.")) return;
+        validarBackup(data);
+        const resumo = [
+          `${(data.collections || []).length} coletas`,
+          `${(data.samples || []).length} amostras`,
+          `${(data.trips || []).length} viagens`,
+          `${(data.sites || []).length} localidades`,
+          `${data.activities.length} atividades`,
+        ].join(", ");
+        if (!confirm(`Restaurar este backup (${resumo})?\n\nEle substitui os dados atuais em todos os aparelhos. Uma cópia de segurança do estado atual será guardada localmente.`)) return;
+        // guarda snapshot rolante do estado atual antes de sobrescrever
+        lsSet(PRE_RESTORE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
         replaceState(data); renderAll();
+        toast("Backup restaurado com sucesso.");
       } catch (err) { alert("Arquivo inválido: " + err.message); }
     });
   };
@@ -1406,10 +1638,10 @@ function openModal({ title, fields, values = {}, onSave, onDelete, onAction, onO
           + `<input type="hidden" name="${f.key}" value="" data-multi>`
         : `<div class="coords">${esc(f.vazio || "Nada para escolher.")}</div>`;
     } else if (f.type === "textarea") {
-      ctrl = `<textarea name="${f.key}">${esc(val)}</textarea>`;
+      ctrl = `<textarea name="${f.key}" ${f.required ? "required" : ""}>${esc(val)}</textarea>`;
     } else {
       ctrl = `<input name="${f.key}" type="${f.type || "text"}" value="${esc(val)}" ${f.step ? `step="${f.step}"` : ""}
-        ${f.inputmode ? `inputmode="${f.inputmode}"` : ""}>`;
+        ${f.inputmode ? `inputmode="${f.inputmode}"` : ""} ${f.required ? "required" : ""}>`;
     }
     div.innerHTML = `<label>${esc(f.label)}</label>${ctrl}`;
     if (f.half) {
@@ -1451,8 +1683,10 @@ $("#modal-form").addEventListener("submit", e => {
   const data = Object.fromEntries(fd.entries());
   // campos de múltipla escolha viram lista (o hidden vazio garante a chave mesmo sem nada marcado)
   new Set([...e.target.querySelectorAll("[data-multi]")].map(i => i.name)).forEach(n => { data[n] = fd.getAll(n).filter(Boolean); });
-  modalCtx?.onSave(data);
-  modal.close(); save(); renderAll();
+  const res = modalCtx?.onSave(data);
+  if (res === false) return; // validação falhou: mantém janela aberta sem salvar
+  modal.close();
+  if (res !== "noop") { save(); renderAll(); }
 });
 
 /* ================= cronograma (gantt) ================= */
@@ -1494,11 +1728,15 @@ $("#gantt").addEventListener("click", e => {
     openModal({
       title: "Editar atividade",
       fields: [
-        { key: "name", label: "Nome da atividade" },
+        { key: "name", label: "Nome da atividade", required: true },
         { key: "milestone", label: "Marco importante (★)", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
       ],
       values: { name: act.name, milestone: act.milestone ? "yes" : "no" },
-      onSave: d => { act.name = d.name.trim() || act.name; act.milestone = d.milestone === "yes"; },
+      onSave: d => {
+        const nome = String(d.name || "").trim();
+        if (!nome) { toast("Preencha o nome da atividade."); return false; }
+        act.name = nome; act.milestone = d.milestone === "yes";
+      },
       onDelete: () => { state.activities = state.activities.filter(a => a.id !== act.id); },
     });
   }
@@ -1507,17 +1745,21 @@ $("#btn-add-activity").addEventListener("click", () => {
   openModal({
     title: "Nova atividade",
     fields: [
-      { key: "name", label: "Nome da atividade" },
+      { key: "name", label: "Nome da atividade", required: true },
       { key: "milestone", label: "Marco importante (★)", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
     ],
-    onSave: d => { if (d.name.trim()) state.activities.push({ id: uid(), name: d.name.trim(), milestone: d.milestone === "yes", quarters: {} }); },
+    onSave: d => {
+      const nome = String(d.name || "").trim();
+      if (!nome) { toast("Preencha o nome da atividade."); return false; }
+      state.activities.push({ id: uid(), name: nome, milestone: d.milestone === "yes", quarters: {} });
+    },
   });
 });
 
 /* ================= financiamentos ================= */
 function grantFields() {
   return [
-    { key: "name", label: "Nome do grant / bolsa" },
+    { key: "name", label: "Nome do grant / bolsa", required: true },
     { key: "agency", label: "Agência / fonte", half: true },
     { key: "holder", label: "Titular", half: true },
     { key: "status", label: "Status", type: "select", half: true, options: Object.entries(GRANT_STATUS).map(([k, v]) => [k, v[1]]) },
@@ -1549,14 +1791,22 @@ $("#grant-cards").addEventListener("click", e => {
   const g = state.grants.find(x => x.id === id);
   openModal({
     title: "Editar financiamento", fields: grantFields(), values: g,
-    onSave: d => Object.assign(g, d),
+    onSave: d => {
+      const name = String(d.name || "").trim();
+      if (!name) { toast("Preencha o nome do financiamento."); return false; }
+      Object.assign(g, d, { name });
+    },
     onDelete: () => { state.grants = state.grants.filter(x => x.id !== id); },
   });
 });
 $("#btn-add-grant").addEventListener("click", () => {
   openModal({
     title: "Novo financiamento", fields: grantFields(), values: { status: "planejado" },
-    onSave: d => state.grants.push({ id: uid(), ...d }),
+    onSave: d => {
+      const name = String(d.name || "").trim();
+      if (!name) { toast("Preencha o nome do financiamento."); return false; }
+      state.grants.push({ id: uid(), ...d, name });
+    },
   });
 });
 
@@ -1579,24 +1829,32 @@ $("#cost-table").addEventListener("click", e => {
   const c = state.costs.find(x => x.id === id);
   openModal({
     title: "Editar item de custo",
-    fields: [{ key: "item", label: "Descrição" }, { key: "usd", label: "Valor (US$)", type: "number", step: "1" }],
+    fields: [{ key: "item", label: "Descrição", required: true }, { key: "usd", label: "Valor (US$)", type: "number", step: "1" }],
     values: c,
-    onSave: d => { c.item = d.item; c.usd = Number(d.usd) || 0; },
+    onSave: d => {
+      const item = String(d.item || "").trim();
+      if (!item) { toast("Preencha a descrição do item de custo."); return false; }
+      c.item = item; c.usd = Number(d.usd) || 0;
+    },
     onDelete: () => { state.costs = state.costs.filter(x => x.id !== id); },
   });
 });
 $("#btn-add-cost").addEventListener("click", () => {
   openModal({
     title: "Novo item de custo",
-    fields: [{ key: "item", label: "Descrição" }, { key: "usd", label: "Valor (US$)", type: "number", step: "1" }],
-    onSave: d => state.costs.push({ id: uid(), item: d.item, usd: Number(d.usd) || 0 }),
+    fields: [{ key: "item", label: "Descrição", required: true }, { key: "usd", label: "Valor (US$)", type: "number", step: "1" }],
+    onSave: d => {
+      const item = String(d.item || "").trim();
+      if (!item) { toast("Preencha a descrição do item de custo."); return false; }
+      state.costs.push({ id: uid(), item, usd: Number(d.usd) || 0 });
+    },
   });
 });
 
 /* ================= manuscritos ================= */
 function manuFields() {
   return [
-    { key: "title", label: "Título" },
+    { key: "title", label: "Título", required: true },
     { key: "period", label: "Período previsto", half: true },
     { key: "journals", label: "Periódicos-alvo", half: true },
     { key: "notes", label: "Escopo / notas", type: "textarea" },
@@ -1622,17 +1880,19 @@ function renderManu() {
 }
 $("#manu-cards").addEventListener("input", e => {
   if (e.target.dataset.prog) {
-    const m = state.manuscripts.find(x => x.id === e.target.dataset.prog);
-    m.progress = Number(e.target.value);
-    e.target.closest(".ecard").querySelector(".pct").textContent = m.progress + "%";
-    e.target.closest(".ecard").querySelector(".pbar > i").style.width = m.progress + "%";
-    save(); renderDash();
+    const val = Number(e.target.value);
+    const card = e.target.closest(".ecard");
+    card.querySelector(".pct").textContent = val + "%";
+    card.querySelector(".pbar > i").style.width = val + "%";
   }
 });
 $("#manu-cards").addEventListener("change", e => {
-  if (e.target.dataset.stage) {
+  if (e.target.dataset.prog) {
+    const m = state.manuscripts.find(x => x.id === e.target.dataset.prog);
+    if (m) { m.progress = Number(e.target.value); save(); renderDash(); }
+  } else if (e.target.dataset.stage) {
     const m = state.manuscripts.find(x => x.id === e.target.dataset.stage);
-    m.stage = e.target.value; save(); renderDash();
+    if (m) { m.stage = e.target.value; save(); renderDash(); }
   }
 });
 $("#manu-cards").addEventListener("click", e => {
@@ -1640,21 +1900,29 @@ $("#manu-cards").addEventListener("click", e => {
   const m = state.manuscripts.find(x => x.id === id);
   openModal({
     title: "Editar manuscrito", fields: manuFields(), values: m,
-    onSave: d => Object.assign(m, d),
+    onSave: d => {
+      const title = String(d.title || "").trim();
+      if (!title) { toast("Preencha o título do manuscrito."); return false; }
+      Object.assign(m, d, { title });
+    },
     onDelete: () => { state.manuscripts = state.manuscripts.filter(x => x.id !== id); },
   });
 });
 $("#btn-add-manu").addEventListener("click", () => {
   openModal({
     title: "Novo manuscrito", fields: manuFields(),
-    onSave: d => state.manuscripts.push({ id: uid(), stage: "planejamento", progress: 0, ...d }),
+    onSave: d => {
+      const title = String(d.title || "").trim();
+      if (!title) { toast("Preencha o título do manuscrito."); return false; }
+      state.manuscripts.push({ id: uid(), stage: "planejamento", progress: 0, ...d, title });
+    },
   });
 });
 
 /* ================= campo & viagens ================= */
 function tripFields() {
   return [
-    { key: "title", label: "Título" },
+    { key: "title", label: "Título", required: true },
     { key: "type", label: "Tipo", type: "select", half: true, options: Object.entries(TRIP_TYPES) },
     { key: "status", label: "Status", type: "select", half: true, options: Object.entries(TRIP_STATUS).map(([k, v]) => [k, v[1]]) },
     { key: "location", label: "Local" },
@@ -1736,7 +2004,11 @@ $("#trip-cards").addEventListener("click", e => {
   const t = state.trips.find(x => x.id === id);
   openModal({
     title: "Editar viagem", fields: tripFields(), values: { ...t, siteIds: sitesDaViagem(t).ids },
-    onSave: d => Object.assign(t, d, state.sites.length ? { siteIdsManual: true } : {}),
+    onSave: d => {
+      const title = String(d.title || "").trim();
+      if (!title) { toast("Preencha o título da viagem."); return false; }
+      Object.assign(t, d, { title }, state.sites.length ? { siteIdsManual: true } : {});
+    },
     onDelete: () => { state.trips = state.trips.filter(x => x.id !== id); },
   });
 });
@@ -1744,22 +2016,37 @@ $("#btn-add-trip").addEventListener("click", () => {
   openModal({
     title: "Nova viagem", fields: tripFields(), values: { type: "campo", status: "planejada" },
     // sem nada marcado numa viagem nova, deixa o texto do local sugerir (não marca como manual)
-    onSave: d => state.trips.push({ id: uid(), sisbio: false, sisgen: false, ...d, ...(d.siteIds?.length ? { siteIdsManual: true } : {}) }),
+    onSave: d => {
+      const title = String(d.title || "").trim();
+      if (!title) { toast("Preencha o título da viagem."); return false; }
+      state.trips.push({ id: uid(), sisbio: false, sisgen: false, ...d, title, ...(d.siteIds?.length ? { siteIdsManual: true } : {}) });
+    },
   });
 });
 
 /* ================= coletas ================= */
 let collSub = "mine";
 let collQuery = "";
+let collSoHemiptera = (() => { try { return localStorage.getItem("phd-coll-hemi") === "1"; } catch { return false; } })();
 
 function nextCollCode() {
-  const codes = state.collections.map(c => c.code).filter(Boolean);
+  const codes = state.collections.map(c => String(c.code || "").trim()).filter(Boolean);
   if (!codes.length) return "TAJ001";
-  const last = codes.map(c => c.match(/^(.*?)(\d+)\s*$/)).filter(Boolean)
-    .sort((a, b) => Number(a[2]) - Number(b[2])).pop();
-  if (!last) return "";
-  const n = String(Number(last[2]) + 1).padStart(last[2].length, "0");
-  return last[1] + n;
+  const parsed = codes.map(c => {
+    const m = c.match(/^(.*?)(\d+)(?:[A-Za-z]{1,2})?\s*$/);
+    if (!m) return null;
+    return { prefix: m[1], key: m[1].trim().toUpperCase(), num: Number(m[2]), width: m[2].length };
+  }).filter(Boolean);
+  if (!parsed.length) return "";
+  // respeita o prefixo de coletor dominante (ex.: "TAJ"), evitando sequestro por códigos avulsos
+  const freq = new Map();
+  parsed.forEach(p => freq.set(p.key, (freq.get(p.key) || 0) + 1));
+  const domKey = [...freq.entries()].sort((a, b) =>
+    b[1] - a[1] || (b[0] === "TAJ" ? 1 : 0) - (a[0] === "TAJ" ? 1 : 0)
+  )[0][0];
+  const doPrefixo = parsed.filter(p => p.key === domKey);
+  const last = doPrefixo.sort((a, b) => a.num - b.num).pop();
+  return last.prefix + String(last.num + 1).padStart(last.width, "0");
 }
 
 /* Celular/tablet: é o aparelho de campo. Lá o formulário mostra o essencial e o GPS
@@ -1812,8 +2099,8 @@ function sampleFields() {
     { key: "host", label: "Hospedeiro", half: true },
     { key: "hostGroup", label: "Grupo do hospedeiro", type: "select", groups: HOST_GROUPS, half: true },
     { key: "locality", label: "Localidade" },
-    { key: "lat", label: "Latitude", half: true },
-    { key: "lon", label: "Longitude", half: true },
+    { key: "lat", label: "Latitude", half: true, inputmode: "decimal" },
+    { key: "lon", label: "Longitude", half: true, inputmode: "decimal" },
     { key: "collector", label: "Coletor", half: true },
     { key: "collDate", label: "Data de coleta (ex: 1998-03-12 ou mar/1998)", half: true },
     { key: "determiner", label: "Determinador", half: true },
@@ -1827,7 +2114,7 @@ const gpsAction = act => {
     const codigo = $("#modal-fields [name=code]")?.value?.trim() || "";
     const link = $("#modal-fields [name=photos]")?.value?.trim() || "";
     const url = photoUrl({ code: codigo, photos: link });
-    if (!url) { alert("Preencha o código da coleta (ou o link da pasta) primeiro."); return; }
+    if (!url || !isSafeHttpUrl(url)) { alert("Preencha o código da coleta (ou um link http/https da pasta) primeiro."); return; }
     window.open(url, "_blank", "noopener");
     return;
   }
@@ -1878,8 +2165,15 @@ $("#modal-fields").addEventListener("input", e => {
   }
 });
 
+const normBusca = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 function collMatches(obj, q) {
-  return !q || Object.values(obj).join(" ").toLowerCase().includes(q);
+  const nq = normBusca(q).trim();
+  if (!nq) return true;
+  const hay = Object.entries(obj)
+    .filter(([k]) => k !== "id" && k !== "_u")
+    .map(([, v]) => v)
+    .join(" ");
+  return normBusca(hay).includes(nq);
 }
 /* Colunas da tabela: cabeçalho, célula e ordenação definidos num lugar só.
  * type: "nat" = ordem natural (TAJ9 < TAJ30 < TAJ178), "date" = ISO, "txt" = alfabética. */
@@ -1897,8 +2191,8 @@ const COLL_COLS = {
     { key: "photographed", label: "Foto", type: "txt", sortVal: c => (c.photographed === "sim" ? "1" : ""),
       cell: c => {
         const url = photoUrl(c), marcado = c.photographed === "sim";
-        if (!url) return marcado ? "📷" : "—";
-        const dica = c.photos ? "Abrir a pasta de fotos no Drive" : `Procurar “${c.code}” no Google Drive`;
+        if (!url || !isSafeHttpUrl(url)) return marcado ? "📷" : "—";
+        const dica = isSafeHttpUrl(c.photos) ? "Abrir a pasta de fotos no Drive" : `Procurar “${c.code}” no Google Drive`;
         return `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(dica)}"
           style="text-decoration:none;">${marcado ? "📷" : "🔍"}</a>`;
       } },
@@ -2123,14 +2417,29 @@ function renderGrid(rows, cols, sort, cap) {
   }
 }
 
+function collFiltradas({ incluirNovos = false } = {}) {
+  const mine = collSub === "mine";
+  const base = mine ? state.collections : state.samples;
+  const q = collQuery.trim();
+  const fq = filtroQualidade();
+  return base.filter(r => {
+    if (incluirNovos && collView === "planilha" && gridNovos.has(r.id)) return true;
+    if (collSoHemiptera && !ehHemiptera(r)) return false;
+    if (fq && !fq(r)) return false;
+    return collMatches(r, q);
+  });
+}
+
 let listaDups = new Set();
 function renderColl() {
   listaDups = codigosDuplicados();
-  const q = collQuery.toLowerCase().trim();
+  const q = collQuery.trim();
   document.querySelectorAll("#coll-seg button").forEach(b => b.classList.toggle("active", b.dataset.sub === collSub));
   $("#coll-seg [data-sub=mine]").textContent = `Minhas coletas (${state.collections.length})`;
   $("#coll-seg [data-sub=ext]").textContent = `Amostras em coleções (${state.samples.length})`;
   $("#btn-add-coll").textContent = collSub === "mine" ? "+ Nova coleta" : "+ Nova amostra";
+  const btnHemi = $("#btn-coll-hemi");
+  if (btnHemi) btnHemi.setAttribute("aria-pressed", String(collSoHemiptera));
   const t = $("#coll-table"), empty = $("#coll-empty");
   const CAP = 400; // desenha no máximo 400 linhas por vez: mantém a tela leve com milhares de registros
   const mine = collSub === "mine";
@@ -2138,7 +2447,7 @@ function renderColl() {
   const base = mine ? state.collections : state.samples;
   const colsOrdem = collView === "planilha" ? GRID_COLS[collSub] : cols;
   const fq = filtroQualidade();
-  const rows = sortColl(base.filter(r => (collMatches(r, q) && (!fq || fq(r))) || (collView === "planilha" && gridNovos.has(r.id))), colsOrdem, sort);
+  const rows = sortColl(collFiltradas({ incluirNovos: true }), colsOrdem, sort);
   const chip = $("#coll-filtro");
   chip.hidden = !fq;
   if (fq) chip.innerHTML = `Mostrando só: <b>${esc(collFiltro.rotulo)}</b> <button type="button" data-limpar-filtro aria-label="Remover filtro">✕ remover filtro</button>`;
@@ -2161,8 +2470,9 @@ function renderColl() {
     rows.slice(0, CAP).map(r => `<tr class="rowlink" data-kind="${collSub}" data-id="${r.id}">`
       + cols.map(c => `<td class="${c.cls || ""}">${c.cell(r)}</td>`).join("") + `</tr>`).join("") : "";
   empty.style.display = rows.length ? "none" : "";
-  empty.textContent = q
-    ? (mine ? "Nenhuma coleta corresponde à busca." : "Nenhuma amostra corresponde à busca.")
+  const filtrado = !!(q || fq || collSoHemiptera);
+  empty.textContent = filtrado
+    ? (mine ? "Nenhuma coleta corresponde aos filtros atuais." : "Nenhuma amostra corresponde aos filtros atuais.")
     : (mine ? "Nenhuma coleta registrada ainda — use “+ Nova coleta” no campo." : "Nenhuma amostra de coleção cadastrada ainda.");
   $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`
     + (rows.length > CAP ? ` · mostrando as ${CAP} primeiras — use a busca para filtrar` : "");
@@ -2172,10 +2482,16 @@ $("#coll-seg").addEventListener("click", e => {
   collSub = b.dataset.sub; gridSel.clear(); gridAncora = null; renderColl();
 });
 $("#coll-search").addEventListener("input", e => { collQuery = e.target.value; renderColl(); });
+$("#btn-coll-hemi").addEventListener("click", () => {
+  collSoHemiptera = !collSoHemiptera;
+  lsSet("phd-coll-hemi", collSoHemiptera ? "1" : "0");
+  gridAncora = null;
+  renderColl();
+});
 $("#coll-view").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   collView = b.dataset.view;
-  try { localStorage.setItem("phd-coll-view", collView); } catch {}
+  lsSet("phd-coll-view", collView);
   renderColl();
 });
 
@@ -2210,6 +2526,7 @@ function undo() {
 }
 document.addEventListener("keydown", e => {
   if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+  if (!$("#view-coll")?.classList.contains("active")) return;
   if (document.querySelector("dialog[open]") || !undoStack.length) return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
@@ -2340,7 +2657,7 @@ $("#coll-grid").addEventListener("click", e => {
   const grupo = e.target.closest("[data-ggrupo]")?.dataset.ggrupo;
   if (grupo) {
     gridGrupo = grupo;
-    try { localStorage.setItem("phd-grid-grupo", grupo); } catch {}
+    lsSet("phd-grid-grupo", grupo);
     renderColl();
     return;
   }
@@ -2387,7 +2704,7 @@ function gridPreencher() {
       const valor = normCell(col, d.value);
       const sobrescrever = d.overwrite === "sim";
       const mudar = alvos.filter(r => (sobrescrever || !String(r[col.key] ?? "").trim()) && (r[col.key] ?? "") !== valor);
-      if (!mudar.length) { toast("Nada mudou — todas as linhas já tinham valor nessa coluna."); return; }
+      if (!mudar.length) { toast("Nada mudou — todas as linhas já tinham valor nessa coluna."); return "noop"; }
       const entries = mudar.map(r => ({ id: r.id, before: { ...r } }));
       mudar.forEach(r => { r[col.key] = valor; });
       pushUndo(`${col.label} em ${mudar.length} ${mudar.length === 1 ? "linha" : "linhas"}`, gridLista(), entries);
@@ -2609,22 +2926,34 @@ $("#coll-table").addEventListener("click", e => {
   const row = e.target.closest("tr.rowlink"); if (!row) return;
   openRecord(row.dataset.kind, row.dataset.id);
 });
+/* Normaliza coordenadas (vírgula brasileira, DMS, espaços) e precisão GPS ao salvar pelo modal. */
+function normRecordCoords(d, mine) {
+  const out = { ...d };
+  if ("lat" in out) out.lat = normCell({ norm: "coord" }, out.lat);
+  if ("lon" in out) out.lon = normCell({ norm: "coord" }, out.lon);
+  if (mine && "gpsAcc" in out) out.gpsAcc = normCell({ norm: "num" }, out.gpsAcc);
+  return out;
+}
+const sampleTemDados = d => !!(String(d.collection || "").trim() || String(d.currentId || "").trim() || String(d.source || "").trim() || String(d.locality || "").trim());
 /* Abre a janela completa de um registro. Ao salvar, procura o registro pelo id
  * (a sincronização pode ter trocado o objeto enquanto a janela estava aberta). */
 function openRecord(kind, id) {
-  const lista = kind === "mine" ? "collections" : "samples";
+  const mine = kind === "mine";
+  const lista = mine ? "collections" : "samples";
   const rec = state[lista].find(x => x.id === id);
   if (!rec) return;
   const atual = () => state[lista].find(x => x.id === id);
   openModal({
-    title: kind === "mine" ? "Editar coleta " + (rec.code || "") : "Editar amostra",
-    fields: kind === "mine" ? collFields() : sampleFields(), values: rec, onAction: gpsAction,
+    title: mine ? "Editar coleta " + (rec.code || "") : "Editar amostra",
+    fields: mine ? collFields() : sampleFields(), values: rec, onAction: gpsAction,
     onSave: d => {
       const alvo = atual();
-      if (!alvo) return;
+      if (!alvo) return "noop";
+      if (!mine && !sampleTemDados(d)) { toast("Preencha ao menos a coleção, fonte, ID atual ou localidade da amostra."); return false; }
+      const dados = normRecordCoords(d, mine);
       const antes = { ...alvo };
-      Object.assign(alvo, d);
-      pushUndo(kind === "mine" ? "Edição de " + (alvo.code || "coleta") : "Edição de amostra", lista, [{ id, before: antes }]);
+      Object.assign(alvo, dados);
+      pushUndo(mine ? "Edição de " + (alvo.code || "coleta") : "Edição de amostra", lista, [{ id, before: antes }]);
     },
     onDelete: () => {
       const i = state[lista].findIndex(x => x.id === id);
@@ -2641,7 +2970,7 @@ $("#btn-add-coll").addEventListener("click", () => {
       title: campo ? "Nova coleta · modo campo" : "Nova coleta", fields: collFields({ campo }), onAction: gpsAction,
       onOpen: () => { if (campo) capturarGPS(); }, // no notebook a posição seria a de casa: não captura sozinho
       onSave: d => {
-        const rec = { id: uid(), ...d };
+        const rec = { id: uid(), ...normRecordCoords(d, true) };
         preencherGrupoAprendido(rec);
         state.collections.push(rec);
         pushUndo("Nova coleta " + (rec.code || ""), "collections", [{ id: rec.id, before: null }]);
@@ -2650,7 +2979,12 @@ $("#btn-add-coll").addEventListener("click", () => {
   } else {
     openModal({
       title: "Nova amostra de coleção", fields: sampleFields(), onAction: gpsAction,
-      onSave: d => state.samples.push({ id: uid(), ...d }),
+      onSave: d => {
+        if (!sampleTemDados(d)) { toast("Preencha ao menos a coleção, fonte, ID atual ou localidade da amostra."); return false; }
+        const rec = { id: uid(), ...normRecordCoords(d, false) };
+        state.samples.push(rec);
+        pushUndo("Nova amostra " + (rec.collection || ""), "samples", [{ id: rec.id, before: null }]);
+      },
     });
   }
 });
@@ -2664,16 +2998,19 @@ function csvDownload(filename, header, rows) {
   URL.revokeObjectURL(a.href);
 }
 $("#btn-csv-coll").addEventListener("click", () => {
+  const regs = matAlvos();
+  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
   const today = hojeLocal();
   if (collSub === "mine") {
     csvDownload(`coletas-${today}.csv`,
       ["Data", "Coleta", "Tipo da coleção", "Voucher de herbário", "Barcode de herbário", "Fotografado", "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Localidade de campo", "Latitude", "Longitude", "Precisão GPS (m)", "Substrato", "Pasta de fotos", "Notas", "Cultura", "DNA", "SSU", "LSU", "TEF1", "RPB1", "RPB2", "Genoma", "GenBank", "Família", "Autor do nome", "Determinador", "Data de determinação", "País", "Estado", "Município", "Coletores adicionais"],
-      state.collections.map(c => [c.date, c.code, c.colltype, c.voucher, c.barcode, c.photographed === "sim" ? "sim" : "não", c.currentId, c.host, c.hostGroup, c.locality, c.site, c.lat, c.lon, c.gpsAcc, c.substrate, c.photos, c.notes, c.culture, c.dna, c.ssu, c.lsu, c.tef1, c.rpb1, c.rpb2, c.genome, c.genbank, c.family, c.author, c.determiner, c.detDate, c.country, c.stateProv, c.municipality, c.addColl]));
+      regs.map(c => [c.date, c.code, c.colltype, c.voucher, c.barcode, c.photographed === "sim" ? "sim" : "não", c.currentId, c.host, c.hostGroup, c.locality, c.site, c.lat, c.lon, c.gpsAcc, c.substrate, c.photos, c.notes, c.culture, c.dna, c.ssu, c.lsu, c.tef1, c.rpb1, c.rpb2, c.genome, c.genbank, c.family, c.author, c.determiner, c.detDate, c.country, c.stateProv, c.municipality, c.addColl]));
   } else {
     csvDownload(`amostras-colecoes-${today}.csv`,
       ["Fonte", "Coleção", "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Latitude", "Longitude", "Coletor", "Data de coleta", "Determinador", "Data de determinação", "Notas"],
-      state.samples.map(s => [s.source, s.collection, s.currentId, s.host, s.hostGroup, s.locality, s.lat, s.lon, s.collector, s.collDate, s.determiner, s.detDate, s.notes]));
+      regs.map(s => [s.source, s.collection, s.currentId, s.host, s.hostGroup, s.locality, s.lat, s.lon, s.collector, s.collDate, s.determiner, s.detDate, s.notes]));
   }
+  toast(`CSV: ${regs.length} ${regs.length === 1 ? "registro exportado" : "registros exportados"}.`);
 });
 
 /* ================= material examinado =================
@@ -2682,14 +3019,44 @@ $("#btn-csv-coll").addEventListener("click", () => {
 const MAT_PADRAO = { prefixo: "BRAZIL, Amazonas", coletor: "T. Alves Júnior", herbario: "INPA", hospedeiro: "sim", substrato: "sim", coords: "sim" };
 const matConfig = () => { try { return { ...MAT_PADRAO, ...JSON.parse(localStorage.getItem("phd-mat-config") || "{}") }; } catch { return { ...MAT_PADRAO }; } };
 const MESES_EN = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "Jun.", "Jul.", "Aug.", "Sep.", "Oct.", "Nov.", "Dec."];
+const PAIS_ISO = {
+  brazil: "BR", brasil: "BR", colombia: "CO", ecuador: "EC", equador: "EC",
+  peru: "PE", bolivia: "BO", venezuela: "VE", guyana: "GY", guiana: "GY",
+  suriname: "SR", "french guiana": "GF", "guiana francesa": "GF",
+  denmark: "DK", dinamarca: "DK", "united kingdom": "GB", "reino unido": "GB",
+  netherlands: "NL", holanda: "NL", "paises baixos": "NL",
+};
+const PAIS_EN = {
+  BR: "BRAZIL", CO: "COLOMBIA", EC: "ECUADOR", PE: "PERU", BO: "BOLIVIA",
+  VE: "VENEZUELA", GY: "GUYANA", SR: "SURINAME", GF: "FRENCH GUIANA",
+  DK: "DENMARK", GB: "UNITED KINGDOM", NL: "NETHERLANDS",
+};
+const codPaisDe = nome => PAIS_ISO[normTxt(nome)] || "";
+
+function numOk(v) {
+  if (v === "" || v == null || typeof v === "boolean") return false;
+  const s = String(v).trim();
+  return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s) && Number.isFinite(Number(s));
+}
+function coordNum(v) {
+  if (numOk(v)) return Number(v);
+  const norm = toCoord(v);
+  return numOk(norm) ? Number(norm) : NaN;
+}
+function coordPar(lat, lon) {
+  const a = coordNum(lat), o = coordNum(lon);
+  if (!Number.isFinite(a) || !Number.isFinite(o) || Math.abs(a) > 90 || Math.abs(o) > 180) return null;
+  return [a, o];
+}
 
 function dataPeriodico(v) {
   const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${+m[3]} ${MESES_EN[+m[2] - 1]} ${m[1]}` : String(v || "").trim();
 }
 function grauMinSeg(dec, eixo) {
-  const n = parseFloat(dec);
-  if (isNaN(n)) return "";
+  const n = coordNum(dec);
+  const lim = eixo === "lat" ? 90 : 180;
+  if (!Number.isFinite(n) || Math.abs(n) > lim) return "";
   let total = Math.round(Math.abs(n) * 3600);
   const g = Math.floor(total / 3600); total -= g * 3600;
   const m = Math.floor(total / 60), s = total - m * 60;
@@ -2727,9 +3094,32 @@ const grupoCurto = g => String(g || "").replace(/\s+—\s+/, ": ").replace(/\s*\
 function matRegistro(r, cfg, mine) {
   const partes = [], html = [];
   const add = (t, h) => { if (t) { partes.push(t); html.push(h ?? esc(t)); } };
-  add(cfg.prefixo.trim());
+  const pref = cfg.prefixo.trim();
+  const paisRec = mine ? String(r.country || "").trim() : "";
+  const estRec = mine ? String(r.stateProv || "").trim() : "";
+  const munRec = mine ? String(r.municipality || "").trim() : "";
+  let inicio = pref;
+  if (pref && mine && (paisRec || estRec)) {
+    const [prefPais = "", prefEstado = ""] = pref.split(",").map(t => t.trim());
+    const codRec = codPaisDe(paisRec), codPref = codPaisDe(prefPais);
+    const mesmoPais = !paisRec || (codRec && codRec === codPref) || normTxt(paisRec) === normTxt(prefPais);
+    const mesmoEstado = !estRec || normTxt(estRec) === normTxt(prefEstado);
+    if (!mesmoPais || !mesmoEstado) {
+      const prefEmIngles = prefPais && prefPais === prefPais.toUpperCase() && (normTxt(prefPais) === "brazil" || !!PAIS_EN[codPref]);
+      const pTxt = paisRec
+        ? (mesmoPais && prefPais ? prefPais : (prefEmIngles && PAIS_EN[codRec] ? PAIS_EN[codRec] : paisRec.toUpperCase()))
+        : (mesmoPais ? prefPais : "");
+      const eTxt = estRec || (mesmoPais ? prefEstado : "");
+      inicio = [pTxt, eTxt].filter(Boolean).join(", ");
+    }
+  }
+  add(inicio);
+  if (mine && munRec && !normTxt(r.locality).includes(normTxt(munRec))) add(munRec);
   add(String(r.locality || "").trim());
-  if (cfg.coords === "sim" && r.lat && r.lon) add(`${grauMinSeg(r.lat, "lat")} ${grauMinSeg(r.lon, "lon")}`);
+  if (cfg.coords === "sim" && r.lat && r.lon) {
+    const la = grauMinSeg(r.lat, "lat"), lo = grauMinSeg(r.lon, "lon");
+    if (la && lo) add(`${la} ${lo}`);
+  }
   if (cfg.hospedeiro === "sim" && r.host) {
     const g = grupoCurto(r.hostGroup);
     add(`on ${r.host}${g ? ` (${g})` : ""}`, `on ${italico(r.host)}${g ? ` (${esc(g)})` : ""}`);
@@ -2775,27 +3165,32 @@ function matGerar(regs, cfg, mine) {
 }
 
 function matAlvos() {
-  const mine = collSub === "mine";
-  const base = mine ? state.collections : state.samples;
-  if (collView === "planilha" && gridSel.size) return gridSelecionados();
-  const q = collQuery.toLowerCase().trim();
-  return base.filter(r => collMatches(r, q));
+  if (collView === "planilha" && gridSel.size) {
+    const sel = gridSelecionados();
+    if (sel.length) return sel;
+  }
+  return collFiltradas();
+}
+function matAlvosRotulo(fem = false, n = 2) {
+  const pl = n !== 1;
+  if (collView === "planilha" && gridSelecionados().length) return fem ? (pl ? " selecionadas" : " selecionada") : (pl ? " selecionados" : " selecionado");
+  if (collQuery.trim() || filtroQualidade() || collSoHemiptera) return fem ? (pl ? " filtradas" : " filtrada") : (pl ? " filtrados" : " filtrado");
+  return "";
 }
 function abrirMaterial() {
   const regs = matAlvos();
   const mine = collSub === "mine";
-  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca ou a seleção."); return; }
+  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
   const cfg = matConfig();
   const dlg = $("#mat-modal");
-  $("#mat-titulo").textContent = `Material examinado — ${regs.length} ${regs.length === 1 ? "registro" : "registros"}`
-    + (collView === "planilha" && gridSel.size ? " selecionados" : collQuery.trim() ? " da busca" : "");
+  $("#mat-titulo").textContent = `Material examinado — ${regs.length} ${regs.length === 1 ? "registro" : "registros"}${matAlvosRotulo(false, regs.length)}`;
   const f = $("#mat-form");
   ["prefixo", "coletor", "herbario", "hospedeiro", "substrato", "coords"].forEach(k => { if (f.elements[k]) f.elements[k].value = cfg[k]; });
   f.querySelectorAll(".so-coletas").forEach(el => { el.hidden = !mine; });
   const atualizar = () => {
     const c = { ...cfg };
     ["prefixo", "coletor", "herbario", "hospedeiro", "substrato", "coords"].forEach(k => { if (f.elements[k]) c[k] = f.elements[k].value; });
-    try { localStorage.setItem("phd-mat-config", JSON.stringify(c)); } catch {}
+    lsSet("phd-mat-config", JSON.stringify(c));
     const out = matGerar(regs, c, mine);
     $("#mat-saida").innerHTML = out.html;
     dlg._saida = out;
@@ -2836,13 +3231,20 @@ const MESES_PT = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "j
 /* Nome sem autor aplicável: indeterminado, comparado/afim, sensu lato ou espécie nova. */
 const NOME_SEM_AUTOR = /\b(sp|spp|cf|aff|nov|s\.\s?l|sensu)\b\.?/i;
 const numeroColeta = c => (String(c.code || "").match(/(\d+[A-Za-z]?)\s*$/) || [, String(c.code || "").trim()])[1];
+function codigoEtiqueta(c) {
+  const raw = String(c.code || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/^([A-Za-z]+)\s*-?\s*(\d+[A-Za-z]?)$/);
+  return m ? `${m[1].toUpperCase()} ${m[2]}` : raw;
+}
 function dataEtiqueta(v) {
   const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${+m[3]} ${MESES_PT[+m[2] - 1]} ${m[1]}` : String(v || "").trim();
 }
 function coordEtiqueta(dec, eixo) {
-  const n = parseFloat(dec);
-  if (isNaN(n)) return "";
+  const n = coordNum(dec);
+  const lim = eixo === "lat" ? 90 : 180;
+  if (!Number.isFinite(n) || Math.abs(n) > lim) return "";
   let t = Math.round(Math.abs(n) * 3600);
   const g = Math.floor(t / 3600); t -= g * 3600;
   const m = Math.floor(t / 60), s = t - m * 60;
@@ -2867,7 +3269,8 @@ function montarEtiqueta(c, cfg) {
   const lugar = [c.country || cfg.pais, c.stateProv || cfg.estado, c.municipality].map(x => String(x || "").trim()).filter(Boolean);
   if (!String(c.municipality || "").trim()) avisos.push("sem município");
   if (!String(c.locality || "").trim()) avisos.push("sem localidade");
-  const coords = numOk(c.lat) && numOk(c.lon) ? `${coordEtiqueta(c.lat, "lat")}, ${coordEtiqueta(c.lon, "lon")}` : "";
+  const laEtq = coordEtiqueta(c.lat, "lat"), loEtq = coordEtiqueta(c.lon, "lon");
+  const coords = laEtq && loEtq ? `${laEtq}, ${loEtq}` : "";
   if (!coords) avisos.push("sem coordenadas");
   if (!/^\d{4}-\d{2}-\d{2}/.test(c.date || "")) avisos.push("sem data de coleta");
 
@@ -2893,7 +3296,7 @@ function montarEtiqueta(c, cfg) {
   const notas = notasDaEtiqueta(c.notes);
   if (cfg.notas === "sim" && notas) corpo.push([seg(notas)]);
   return {
-    numero: num ? `TAJ ${num}` : "",
+    numero: codigoEtiqueta(c),
     familia: fam.toUpperCase(),
     corpo,
     coletor: [cfg.coletor.trim(), num].filter(Boolean).join(" "),
@@ -2954,6 +3357,15 @@ function caneta(doc, x0, y0, deitada) {
 function desenharSegmentos(doc, pen, linha, u, v, tam) {
   linha.forEach(s => { fonte(doc, s, tam); pen.text(s.t, u, v); u += doc.getTextWidth(s.t); });
 }
+function etiquetaEstoura(doc, e) {
+  const M = 6, L = ETQ_W - 2 * M, pt = 0.3528, vFam = 20.5;
+  const vRodape = ETQ_H - 6.2 - (e.adicionais ? 4 : 0);
+  const topo = vFam + 1.5, base = vRodape - 4.2;
+  const tam = 6.5, passo = tam * pt * 1.32;
+  const linhas = e.corpo.flatMap(l => quebrarSegmentos(doc, l, L, tam));
+  if (!linhas.length) return false;
+  return topo + passo * 0.9 + (linhas.length - 1) * passo > base + 0.5;
+}
 
 function desenharEtiqueta(doc, e, cfg, x0, y0, deitada = false) {
   const pen = caneta(doc, x0, y0, deitada);
@@ -2978,10 +3390,11 @@ function desenharEtiqueta(doc, e, cfg, x0, y0, deitada = false) {
 
   // rodapé: coletor · data e coletores adicionais
   const vRodape = ETQ_H - 6.2 - (e.adicionais ? 4 : 0);
-  // corpo: encolhe a fonte até caber entre a família e o rodapé
+  // corpo: encolhe a fonte até caber entre a família e o rodapé (mínimo 6,5 pt)
   const topo = vFam + 1.5, base = vRodape - 4.2;
-  let tam = 10, linhas, alt;
-  for (; tam >= 6.5; tam -= 0.25) {
+  let tam = 10, linhas = [], alt = 0;
+  for (let t = 10; t >= 6.5; t = Math.round((t - 0.25) * 100) / 100) {
+    tam = t;
     linhas = e.corpo.flatMap(l => quebrarSegmentos(doc, l, L, tam));
     alt = linhas.length * tam * pt * 1.32;
     if (alt <= base - topo) break;
@@ -3054,11 +3467,11 @@ function carregarJsPDF() {
   });
   return jspdfPronto;
 }
-let etqRegs = [], etqURL = null;
+let etqRegs = [], etqURL = null, gbifRunId = 0;
 async function abrirEtiquetas() {
   if (collSub !== "mine") { toast("Etiquetas são para as suas coletas — abra “Minhas coletas”."); return; }
   const regs = matAlvos().slice().sort((a, b) => String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", { numeric: true }));
-  if (!regs.length) { toast("Nenhuma coleta visível — ajuste a busca ou a seleção."); return; }
+  if (!regs.length) { toast("Nenhuma coleta visível — ajuste a busca, os filtros ou a seleção."); return; }
   const btn = $("#btn-etq"), rot = btn.textContent;
   if (!window.jspdf) { btn.disabled = true; btn.textContent = "Carregando…"; }
   try { await carregarJsPDF(); } catch (e) { toast(e.message); return; }
@@ -3067,8 +3480,7 @@ async function abrirEtiquetas() {
   const cfg = etqConfig();
   const f = $("#etq-form");
   Object.keys(ETQ_PADRAO).forEach(k => { if (f.elements[k]) f.elements[k].value = cfg[k]; });
-  $("#etq-titulo").textContent = `Etiquetas de herbário — ${regs.length} ${regs.length === 1 ? "coleta" : "coletas"}`
-    + (collView === "planilha" && gridSel.size ? " selecionadas" : collQuery.trim() ? " da busca" : "");
+  $("#etq-titulo").textContent = `Etiquetas de herbário — ${regs.length} ${regs.length === 1 ? "coleta" : "coletas"}${matAlvosRotulo(true, regs.length)}`;
   f.oninput = () => { clearTimeout(f._t); f._t = setTimeout(atualizarEtiquetas, 350); };
   atualizarEtiquetas();
   $("#etq-modal").showModal();
@@ -3076,15 +3488,26 @@ async function abrirEtiquetas() {
 function lerCfgEtq() {
   const f = $("#etq-form"), c = { ...ETQ_PADRAO };
   Object.keys(ETQ_PADRAO).forEach(k => { if (f.elements[k]) c[k] = f.elements[k].value; });
-  try { localStorage.setItem("phd-etq-config", JSON.stringify(c)); } catch {}
+  lsSet("phd-etq-config", JSON.stringify(c));
   return c;
 }
 function atualizarEtiquetas() {
   const cfg = lerCfgEtq();
-  const comAviso = etqRegs.map(c => ({ c, a: montarEtiqueta(c, cfg).avisos })).filter(x => x.a.length);
+  if (etqURL) URL.revokeObjectURL(etqURL);
+  const doc = gerarPDFEtiquetas(etqRegs.slice(0, porFolha(cfg)), cfg);
+  let nEstouro = 0;
+  const comAviso = etqRegs.map(c => {
+    const etq = montarEtiqueta(c, cfg);
+    if (etiquetaEstoura(doc, etq)) {
+      etq.avisos.push("texto excede o espaço no limite de 6,5 pt (parte pode ser cortada)");
+      nEstouro++;
+    }
+    return { c, a: etq.avisos };
+  }).filter(x => x.a.length);
   const n = porFolha(cfg), paginas = Math.ceil(etqRegs.length / n);
   $("#etq-resumo").innerHTML = `${etqRegs.length} ${etqRegs.length === 1 ? "etiqueta" : "etiquetas"} em ${paginas} ${paginas === 1 ? "folha" : "folhas"} A4 (${n} por folha)`
-    + (comAviso.length ? ` · <b>${comAviso.length}</b> com dados faltando — dá para imprimir assim, ou completar antes:` : " · nenhuma com dados faltando.");
+    + (nEstouro ? ` · <b>⚠ ${nEstouro}</b> com texto excedendo 6,5 pt` : "")
+    + (comAviso.length ? ` · <b>${comAviso.length}</b> com avisos — dá para imprimir assim, ou ajustar antes:` : " · nenhuma com avisos.");
   $("#etq-avisos").innerHTML = comAviso.slice(0, 60).map(({ c, a }) =>
     `<li><button type="button" class="link-btn" data-etq-abrir="${c.id}">${esc(c.code || "(sem código)")}</button> — ${esc(a.join(", "))}</li>`).join("")
     + (comAviso.length > 60 ? `<li>… e mais ${comAviso.length - 60}</li>` : "");
@@ -3092,8 +3515,6 @@ function atualizarEtiquetas() {
   const sug = etqRegs.filter(c => c.currentId && (!c.family || (!c.author && !NOME_SEM_AUTOR.test(c.currentId)))).length;
   $("#etq-gbif").hidden = !sug;
   $("#etq-gbif").textContent = `Completar família e autor pelo GBIF (${sug})`;
-  if (etqURL) URL.revokeObjectURL(etqURL);
-  const doc = gerarPDFEtiquetas(etqRegs.slice(0, porFolha(cfg)), cfg);
   etqURL = URL.createObjectURL(doc.output("blob"));
   $("#etq-previa").src = etqURL + "#toolbar=0&navpanes=0&view=FitH";
 }
@@ -3102,59 +3523,72 @@ async function baixarEtiquetas() {
   await carregarJsPDF();
   const cfg = lerCfgEtq();
   const doc = gerarPDFEtiquetas(etqRegs, cfg);
-  const cods = etqRegs.map(c => numeroColeta(c)).filter(Boolean);
+  const cods = etqRegs.map(c => String(c.code || "").trim().replace(/[^A-Za-z0-9_-]+/g, "")).filter(Boolean);
   const faixa = cods.length ? (cods.length === 1 ? cods[0] : `${cods[0]}-${cods[cods.length - 1]}`) : "";
-  doc.save(`etiquetas-TAJ${faixa ? "-" + faixa : ""}-${hojeLocal()}.pdf`);
+  doc.save(`etiquetas${faixa ? "-" + faixa : ""}-${hojeLocal()}.pdf`);
   toast(`PDF com ${etqRegs.length} ${etqRegs.length === 1 ? "etiqueta" : "etiquetas"} gerado. Imprima em 100% (“tamanho real”), sem ajustar à página.`);
 }
 
 /* Família e autor do nome pelo GBIF (Fungi). Só preenche o que está vazio; dá para desfazer. */
 async function completarPeloGBIF() {
+  const dlg = $("#etq-modal");
   const btn = $("#etq-gbif");
+  const runId = ++gbifRunId;
   const alvos = etqRegs.filter(c => c.currentId && (!c.family || !c.author));
   const nomes = [...new Set(alvos.map(c => limparNomeFungo(c.currentId)).filter(Boolean))];
   btn.disabled = true;
   const res = new Map();
   let feitos = 0;
-  await Promise.all([0, 1, 2, 3].map(async () => {
-    while (nomes.length) {
-      const n = nomes.shift();
-      try {
-        const r = await fetch("https://api.gbif.org/v1/species/match?kingdom=Fungi&name=" + encodeURIComponent(n));
-        const j = await r.json();
-        if (j && j.matchType !== "NONE" && j.kingdom === "Fungi") {
-          const exato = j.rank === "SPECIES" && normTxt(j.canonicalName) === normTxt(n);
-          let autor = "";
-          if (exato) {
-            autor = j.authorship || "";
-            if (!autor && j.usageKey) {
-              const sp = await (await fetch("https://api.gbif.org/v1/species/" + j.usageKey)).json();
-              autor = sp.authorship || "";
+  try {
+    await Promise.all([0, 1, 2, 3].map(async () => {
+      while (nomes.length && dlg.open && runId === gbifRunId) {
+        const n = nomes.shift();
+        try {
+          const r = await fetch("https://api.gbif.org/v1/species/match?kingdom=Fungi&name=" + encodeURIComponent(n));
+          const j = await r.json();
+          if (!dlg.open || runId !== gbifRunId) return;
+          if (j && j.matchType !== "NONE" && j.kingdom === "Fungi") {
+            const exato = j.rank === "SPECIES" && normTxt(j.canonicalName) === normTxt(n);
+            let autor = "";
+            if (exato) {
+              autor = j.authorship || "";
+              if (!autor && j.usageKey) {
+                const sp = await (await fetch("https://api.gbif.org/v1/species/" + j.usageKey)).json();
+                autor = sp.authorship || "";
+              }
             }
+            res.set(n, { familia: j.family || "", autor: autor.trim() });
           }
-          res.set(n, { familia: j.family || "", autor: autor.trim() });
-        }
-      } catch { /* sem rede: segue */ }
-      btn.textContent = `Consultando o GBIF… ${++feitos}`;
+        } catch { /* sem rede: segue */ }
+        if (dlg.open && runId === gbifRunId) btn.textContent = `Consultando o GBIF… ${++feitos}`;
+      }
+    }));
+    // se a janela foi fechada enquanto consultava, aborta sem alterar nem salvar o estado
+    if (!dlg.open || runId !== gbifRunId) return;
+    const entries = [];
+    let nFam = 0, nAut = 0;
+    alvos.forEach(c => {
+      const atual = state.collections.find(x => x.id === c.id);
+      if (!atual) return;
+      const r = res.get(limparNomeFungo(atual.currentId));
+      if (!r) return;
+      const antes = { ...atual };
+      let mudou = false;
+      if (!atual.family && r.familia) { atual.family = r.familia; nFam++; mudou = true; }
+      if (!atual.author && r.autor && !NOME_SEM_AUTOR.test(atual.currentId)) { atual.author = r.autor; nAut++; mudou = true; }
+      if (mudou) entries.push({ id: atual.id, before: antes });
+    });
+    etqRegs = etqRegs.map(c => state.collections.find(x => x.id === c.id) || c);
+    if (entries.length) {
+      pushUndo(`Família/autor pelo GBIF em ${entries.length} coletas`, "collections", entries);
+      save(); renderColl();
     }
-  }));
-  const entries = [];
-  let nFam = 0, nAut = 0;
-  alvos.forEach(c => {
-    const r = res.get(limparNomeFungo(c.currentId));
-    if (!r) return;
-    const antes = { ...c };
-    let mudou = false;
-    if (!c.family && r.familia) { c.family = r.familia; nFam++; mudou = true; }
-    if (!c.author && r.autor && !NOME_SEM_AUTOR.test(c.currentId)) { c.author = r.autor; nAut++; mudou = true; }
-    if (mudou) entries.push({ id: c.id, before: antes });
-  });
-  pushUndo(`Família/autor pelo GBIF em ${entries.length} coletas`, "collections", entries);
-  save(); renderColl();
-  btn.disabled = false;
-  atualizarEtiquetas();
-  toast(`GBIF: família em ${nFam} e autor em ${nAut} ${entries.length === 1 ? "coleta" : "coletas"}.`
-    + (res.size < alvos.length ? " Os não encontrados ficaram em branco." : ""), entries.length > 0);
+    atualizarEtiquetas();
+    toast(`GBIF: família em ${nFam} e autor em ${nAut} ${entries.length === 1 ? "coleta" : "coletas"}.`
+      + (res.size < alvos.length ? " Os não encontrados ficaram em branco." : ""), entries.length > 0);
+  } finally {
+    btn.disabled = false;
+  }
 }
 /* "Ophiocordyceps kniphofioides s.l. sp. nov." -> "Ophiocordyceps kniphofioides"; "Akanthomyces sp. Nov." -> "Akanthomyces" */
 function limparNomeFungo(s) {
@@ -3172,6 +3606,7 @@ $("#btn-etq").addEventListener("click", abrirEtiquetas);
 $("#etq-baixar").addEventListener("click", baixarEtiquetas);
 $("#etq-gbif").addEventListener("click", completarPeloGBIF);
 $("#etq-fechar").addEventListener("click", () => $("#etq-modal").close());
+$("#etq-modal").addEventListener("close", () => { gbifRunId++; const b = $("#etq-gbif"); if (b) b.disabled = false; });
 $("#etq-avisos").addEventListener("click", e => {
   const id = e.target.closest("[data-etq-abrir]")?.dataset.etqAbrir;
   if (!id) return;
@@ -3182,45 +3617,61 @@ $("#etq-avisos").addEventListener("click", e => {
 
 /* ================= Darwin Core =================
  * Padrão do GBIF/speciesLink/IPT: vírgula, UTF-8 sem BOM, nomes de termos oficiais.
- * País/estado, coletor e herbário vêm da mesma configuração do Material examinado. */
+ * Campos geográficos e taxonômicos por registro têm prioridade sobre o padrão do Material examinado. */
 function exportarDarwinCore() {
   const regs = matAlvos();
-  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca ou a seleção."); return; }
+  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
   const mine = collSub === "mine";
   const cfg = matConfig();
-  const [paisBruto = "", estado = ""] = cfg.prefixo.split(",").map(t => t.trim());
-  const pais = paisBruto ? paisBruto.charAt(0).toUpperCase() + paisBruto.slice(1).toLowerCase() : "";
-  const codPais = { brazil: "BR", brasil: "BR", colombia: "CO", ecuador: "EC", peru: "PE", bolivia: "BO", venezuela: "VE" }[normTxt(pais)] || "";
+  const [paisPadraoBruto = "", estadoPadrao = ""] = cfg.prefixo.split(",").map(t => t.trim());
+  const paisPadrao = paisPadraoBruto ? paisPadraoBruto.charAt(0).toUpperCase() + paisPadraoBruto.slice(1).toLowerCase() : "";
+  const codPadrao = codPaisDe(paisPadrao);
   const iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? v : "");
   const partes = v => { const m = iso(v).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? [m[1], String(+m[2]), String(+m[3])] : ["", "", ""]; };
   const associados = r => [
     r.host ? `host: ${r.host}${r.hostGroup ? ` (${grupoCurto(r.hostGroup)})` : ""}` : "",
     mine && r.substrate ? `substrate: ${r.substrate}` : "",
   ].filter(Boolean).join(" | ");
-  const termos = ["occurrenceID", "basisOfRecord", "institutionCode", "catalogNumber", "recordNumber", "recordedBy",
-    "eventDate", "year", "month", "day", "country", "countryCode", "stateProvince", "locality",
+  const termos = ["occurrenceID", "basisOfRecord", "institutionCode", "catalogNumber", "otherCatalogNumbers", "recordNumber", "recordedBy",
+    "eventDate", "year", "month", "day", "country", "countryCode", "stateProvince", "municipality", "locality",
     "decimalLatitude", "decimalLongitude", "geodeticDatum", "coordinateUncertaintyInMeters",
-    "scientificName", "kingdom", "identifiedBy", "dateIdentified", "associatedTaxa", "associatedSequences",
+    "scientificName", "scientificNameAuthorship", "kingdom", "family", "identifiedBy", "dateIdentified", "associatedTaxa", "associatedSequences",
     "associatedMedia", "preparations", "occurrenceRemarks"];
   const linhas = regs.map(r => {
     const data = mine ? r.date : r.collDate;
     const [ano, mes, dia] = partes(data);
-    const temCoord = r.lat && r.lon && !isNaN(parseFloat(r.lat)) && !isNaN(parseFloat(r.lon));
+    const p = coordPar(r.lat, r.lon);
+    const paisRaw = mine ? String(r.country || "").trim() : "";
+    const estadoRaw = mine ? String(r.stateProv || "").trim() : "";
+    const paisRec = paisRaw || paisPadrao;
+    const codRec = codPaisDe(paisRec);
+    const mesmoPais = !paisRaw || (codRec && codRec === codPadrao) || normTxt(paisRaw) === normTxt(paisPadrao);
+    const estadoRec = estadoRaw || (mesmoPais ? estadoPadrao : "");
+    const coletores = mine
+      ? [cfg.coletor.trim(), ...String(r.addColl || "").split(/[;|]+/).map(s => s.trim())].filter(Boolean).join(" | ")
+      : (r.collector || "");
+    const voucher = mine ? String(r.voucher || "").trim() : "";
+    const barcode = mine ? String(r.barcode || "").trim() : "";
     const v = {
       occurrenceID: mine ? (r.code || r.id) : `${r.collection || "colecao"}:${r.id}`,
       basisOfRecord: "PreservedSpecimen",
       institutionCode: mine ? cfg.herbario : (r.collection || ""),
-      catalogNumber: mine ? (r.voucher || "") : "",
+      catalogNumber: voucher || barcode,
+      otherCatalogNumbers: voucher && barcode && barcode !== voucher ? barcode : "",
       recordNumber: mine ? (r.code || "") : "",
-      recordedBy: mine ? cfg.coletor : (r.collector || ""),
+      recordedBy: coletores,
       eventDate: iso(data), year: ano, month: mes, day: dia,
-      country: pais, countryCode: codPais, stateProvince: estado,
+      country: paisRec, countryCode: codRec, stateProvince: estadoRec,
+      municipality: mine ? (r.municipality || "") : "",
       locality: r.locality || "",
-      decimalLatitude: temCoord ? r.lat : "", decimalLongitude: temCoord ? r.lon : "",
-      geodeticDatum: temCoord ? "WGS84" : "",
-      coordinateUncertaintyInMeters: temCoord ? (r.gpsAcc || "") : "",
-      scientificName: r.currentId || "", kingdom: "Fungi",
-      identifiedBy: mine ? "" : (r.determiner || ""), dateIdentified: mine ? "" : (r.detDate || ""),
+      decimalLatitude: p ? String(p[0]) : "", decimalLongitude: p ? String(p[1]) : "",
+      geodeticDatum: p ? "WGS84" : "",
+      coordinateUncertaintyInMeters: p ? (r.gpsAcc || "") : "",
+      scientificName: r.currentId || "",
+      scientificNameAuthorship: mine ? (r.author || "") : "",
+      kingdom: "Fungi",
+      family: mine ? (r.family || "") : "",
+      identifiedBy: r.determiner || "", dateIdentified: r.detDate || "",
       associatedTaxa: associados(r),
       associatedSequences: mine ? String(r.genbank || "").split(/[,;\s]+/).filter(Boolean).join(" | ") : "",
       associatedMedia: mine && r.photos ? r.photos : "",
@@ -3242,7 +3693,6 @@ $("#btn-dwc").addEventListener("click", exportarDarwinCore);
 /* ================= qualidade dos dados =================
  * Cada verificação lista os registros afetados; um clique abre a planilha filtrada
  * neles, para corrigir em lote. "erro" = dado provavelmente errado; "aviso" = incompleto. */
-const numOk = v => v !== "" && v != null && !isNaN(parseFloat(v));
 const VERIFICACOES = [
   { id: "dup", nivel: "erro", rotulo: "Código de coleta repetido", fn: (c, d) => d.has(normTxt(c.code)) },
   { id: "semcod", nivel: "erro", rotulo: "Sem código de coleta", fn: c => !String(c.code || "").trim() },
@@ -3298,7 +3748,7 @@ $("#qual-corpo").addEventListener("click", e => {
   collFiltro = { id, rotulo: v.rotulo };
   collSub = "mine"; collView = "planilha"; gridSel.clear();
   collQuery = ""; $("#coll-search").value = "";
-  try { localStorage.setItem("phd-coll-view", "planilha"); } catch {}
+  lsSet("phd-coll-view", "planilha");
   $("#qual-modal").close();
   document.querySelector('#tabs [data-view="coll"]').click();
   renderColl();
@@ -3326,11 +3776,13 @@ function siteDe(c) {
     const s = state.sites.find(x => normTxt(x.name) === normTxt(c.site));
     if (s) return { s, modo: "manual" };
   }
-  if (numOk(c.lat) && numOk(c.lon)) {
+  const pc = coordPar(c.lat, c.lon);
+  if (pc) {
     let melhor = null;
     state.sites.forEach(s => {
-      if (!numOk(s.lat) || !numOk(s.lon)) return;
-      const d = distKm(+c.lat, +c.lon, +s.lat, +s.lon);
+      const ps = coordPar(s.lat, s.lon);
+      if (!ps) return;
+      const d = distKm(pc[0], pc[1], ps[0], ps[1]);
       if (d <= (+s.radius || SITE_RAIO_PADRAO) && (!melhor || d < melhor.d)) melhor = { s, d };
     });
     return melhor ? { s: melhor.s, modo: "coordenada" } : null;
@@ -3341,14 +3793,16 @@ function siteDe(c) {
 }
 /* Ponto de cada coleta no mapa: a própria coordenada, ou o centro da localidade. */
 function pontoDaColeta(c) {
-  if (numOk(c.lat) && numOk(c.lon)) return { lat: +c.lat, lon: +c.lon, proprio: true };
+  const pc = coordPar(c.lat, c.lon);
+  if (pc) return { lat: pc[0], lon: pc[1], proprio: true };
   const v = siteDe(c);
-  return v && numOk(v.s.lat) && numOk(v.s.lon) ? { lat: +v.s.lat, lon: +v.s.lon, proprio: false } : null;
+  const ps = v && coordPar(v.s.lat, v.s.lon);
+  return ps ? { lat: ps[0], lon: ps[1], proprio: false } : null;
 }
 const coletasDoMapa = () => state.collections.filter(c => !mapaSoHemiptera || ehHemiptera(c));
 
 /* ---- dados geográficos (cache do service worker: funcionam offline) ---- */
-let geoAmazonia = null, leafletPronto = null;
+let geoAmazonia = null, leafletPronto = null, limiteIndex = null;
 function carregarLeaflet() {
   if (window.L) return Promise.resolve();
   if (leafletPronto) return leafletPronto;
@@ -3367,18 +3821,65 @@ async function carregarGeo() {
   if (!geoAmazonia) geoAmazonia = await (await fetch("./mapa/amazonia.json")).json();
   return geoAmazonia;
 }
-/* Ponto dentro do limite da Amazônia (ray casting em todos os anéis). */
-function dentroDaAmazonia(lon, lat) {
-  let dentro = false;
+/* Pré-indexa caixas envolventes por anel e por blocos de 16 arestas (acelera 0,25° em >100×). */
+function indexarLimite() {
+  if (limiteIndex || !geoAmazonia) return limiteIndex;
+  const aneis = [], CHUNK = 16;
+  let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity;
   geoAmazonia.limite.features.forEach(f => {
     const polis = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
-    polis.forEach(anel => anel.forEach(r => {
-      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-        const [xi, yi] = r[i], [xj, yj] = r[j];
-        if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) dentro = !dentro;
+    polis.forEach(pol => pol.forEach(r => {
+      if (r.length < 3) return;
+      let rx0 = Infinity, ry0 = Infinity, rx1 = -Infinity, ry1 = -Infinity;
+      const blocos = [];
+      for (let start = 0; start < r.length; start += CHUNK) {
+        const end = Math.min(start + CHUNK, r.length);
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+        for (let i = start; i < end; i++) {
+          const j = i === 0 ? r.length - 1 : i - 1;
+          const xi = r[i][0], yi = r[i][1], xj = r[j][0], yj = r[j][1];
+          const xMin = xi < xj ? xi : xj, xMax = xi > xj ? xi : xj;
+          const yMin = yi < yj ? yi : yj, yMax = yi > yj ? yi : yj;
+          if (xMin < bx0) bx0 = xMin;
+          if (xMax > bx1) bx1 = xMax;
+          if (yMin < by0) by0 = yMin;
+          if (yMax > by1) by1 = yMax;
+        }
+        if (bx0 < rx0) rx0 = bx0;
+        if (bx1 > rx1) rx1 = bx1;
+        if (by0 < ry0) ry0 = by0;
+        if (by1 > ry1) ry1 = by1;
+        blocos.push({ r, start, end, x0: bx0, y0: by0, x1: bx1, y1: by1, mx: r[start][0], my: r[start][1] });
       }
+      if (rx0 < gx0) gx0 = rx0;
+      if (rx1 > gx1) gx1 = rx1;
+      if (ry0 < gy0) gy0 = ry0;
+      if (ry1 > gy1) gy1 = ry1;
+      aneis.push({ r, x0: rx0, y0: ry0, x1: rx1, y1: ry1, blocos });
     }));
   });
+  limiteIndex = { x0: gx0, y0: gy0, x1: gx1, y1: gy1, aneis, blocos: aneis.flatMap(a => a.blocos) };
+  return limiteIndex;
+}
+/* Ponto dentro do limite da Amazônia (ray casting com descarte por caixa envolvente). */
+function dentroDaAmazonia(lon, lat) {
+  const idx = indexarLimite();
+  if (!idx || lon < idx.x0 || lon > idx.x1 || lat < idx.y0 || lat > idx.y1) return false;
+  let dentro = false;
+  for (let a = 0; a < idx.aneis.length; a++) {
+    const an = idx.aneis[a];
+    if (lon < an.x0 || lon > an.x1 || lat < an.y0 || lat > an.y1) continue;
+    const r = an.r, blocos = an.blocos, n = r.length;
+    for (let b = 0; b < blocos.length; b++) {
+      const bl = blocos[b];
+      if (lat < bl.y0 || lat > bl.y1 || lon > bl.x1) continue;
+      for (let i = bl.start; i < bl.end; i++) {
+        const j = i === 0 ? n - 1 : i - 1;
+        const xi = r[i][0], yi = r[i][1], xj = r[j][0], yj = r[j][1];
+        if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) dentro = !dentro;
+      }
+    }
+  }
   return dentro;
 }
 let celulasAmazonia = null; // { tamanho, chaves: Set } — calculado uma vez por tamanho de célula
@@ -3416,6 +3917,7 @@ function calcularCobertura() {
 
 /* ---- mapa ---- */
 let mapa = null, camadasDados = null, mapaRenderer = null, marcadorEu = null;
+let mapaEnquadrarTimer = null, mapaFocoPendente = null;
 async function iniciarMapa() {
   const status = $("#mapa-status");
   try {
@@ -3430,7 +3932,7 @@ async function iniciarMapa() {
   if (!mapa) {
     mapaRenderer = L.canvas({ padding: 0.3 });
     mapa = L.map("mapa-area", { renderer: mapaRenderer, zoomSnap: 0.5, minZoom: 3, worldCopyJump: false, attributionControl: true })
-      .fitBounds([[-20.5, -79.5], [10.5, -43.5]]);
+      .setView([-4.5, -62], 4);
     const satelite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       { maxZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" });
     const ruas = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -3443,7 +3945,7 @@ async function iniciarMapa() {
     L.control.layers(base, null, { position: "topright", collapsed: true }).addTo(mapa);
     mapa.on("baselayerchange", e => {
       const k = e.layer === ruas ? "ruas" : e.layer === nenhum ? "nenhum" : "satelite";
-      try { localStorage.setItem("phd-mapa-fundo", k); } catch {}
+      lsSet("phd-mapa-fundo", k);
       document.querySelector("#mapa-area").classList.toggle("fundo-claro", k !== "satelite");
     });
     document.querySelector("#mapa-area").classList.toggle("fundo-claro", fundo !== "satelite");
@@ -3473,18 +3975,27 @@ async function iniciarMapa() {
       editarSite(null, { lat, lon });
     });
   }
-  // enquadra o bioma só quando o mapa já tem tamanho real (com tamanho zero o
-  // fitBounds cai no zoom máximo); tenta de novo até o layout estabilizar
+  // enquadra o bioma uma única vez quando o mapa já tem tamanho real (ou aplica foco pendente
+  // vindo de "Ver no mapa" numa viagem) sem resetar o zoom escolhido pelo usuário ao voltar à aba
+  clearTimeout(mapaEnquadrarTimer);
   const enquadrar = (tentativa = 0) => {
     mapa.invalidateSize();
     const t = mapa.getSize();
-    if ((t.x < 50 || t.y < 50) && tentativa < 30) return setTimeout(() => enquadrar(tentativa + 1), 100);
-    if (!mapa._enquadrado || mapa.getZoom() > 12) {
+    if (t.x < 50 || t.y < 50) {
+      if (tentativa < 30) mapaEnquadrarTimer = setTimeout(() => enquadrar(tentativa + 1), 100);
+      return;
+    }
+    if (mapaFocoPendente) {
+      const fn = mapaFocoPendente;
+      mapaFocoPendente = null;
+      fn();
+      mapa._enquadrado = true;
+    } else if (!mapa._enquadrado) {
       mapa.fitBounds([[-18.5, -79.5], [9.5, -44.5]], { padding: [10, 10], maxZoom: 6 });
       mapa._enquadrado = true;
     }
   };
-  setTimeout(enquadrar, 80);
+  mapaEnquadrarTimer = setTimeout(enquadrar, 80);
   desenharDadosMapa();
 }
 
@@ -3506,12 +4017,13 @@ function desenharDadosMapa() {
   // localidades: círculo do raio + ponto central
   const contagem = contagemPorSite();
   state.sites.forEach(s => {
-    if (!numOk(s.lat) || !numOk(s.lon)) return;
+    const ps = coordPar(s.lat, s.lon);
+    if (!ps) return;
     const n = contagem.get(s.id) || 0;
     const prox = proximaViagem(s.id);
     const cor = n ? "#0ca30c" : sitePlanejado(s) ? "#3987e5" : "#898781";
-    camadasDados.addLayer(L.circle([+s.lat, +s.lon], { radius: (+s.radius || SITE_RAIO_PADRAO) * 1000, color: cor, weight: 1.5, fillOpacity: 0.08, interactive: false }));
-    const m = L.circleMarker([+s.lat, +s.lon], { radius: 7, color: "#ffffff", weight: 2, fillColor: cor, fillOpacity: 1 });
+    camadasDados.addLayer(L.circle(ps, { radius: (+s.radius || SITE_RAIO_PADRAO) * 1000, color: cor, weight: 1.5, fillOpacity: 0.08, interactive: false }));
+    const m = L.circleMarker(ps, { radius: 7, color: "#ffffff", weight: 2, fillColor: cor, fillOpacity: 1 });
     m.bindTooltip(`${esc(s.name)} · ${n} ${n === 1 ? "coleta" : "coletas"}`, { direction: "top", offset: [0, -6] });
     m.bindPopup(`<div class="pop"><b>${esc(s.name)}</b><br>${n} ${n === 1 ? "coleta" : "coletas"}${mapaSoHemiptera ? " em Hemiptera" : ""} ·
       ${prox ? `viagem: ${esc(prox.title || "")}${prox.start ? " · " + fmtDate(prox.start) : ""}` : sitePlanejado(s) ? "planejada (sem viagem)" : n || siteVisitadoPorViagem(s) ? "visitada" : "registrada"}<br>
@@ -3521,8 +4033,9 @@ function desenharDadosMapa() {
   });
   // coletas com coordenada própria
   coletasDoMapa().forEach(c => {
-    if (!numOk(c.lat) || !numOk(c.lon)) return;
-    const d = L.circleMarker([+c.lat, +c.lon], { radius: 4, color: "#1a1a19", weight: 1, fillColor: ehHemiptera(c) ? "#e87ba4" : "#fcfcfb", fillOpacity: 1 });
+    const pc = coordPar(c.lat, c.lon);
+    if (!pc) return;
+    const d = L.circleMarker(pc, { radius: 4, color: "#1a1a19", weight: 1, fillColor: ehHemiptera(c) ? "#e87ba4" : "#fcfcfb", fillOpacity: 1 });
     d.bindTooltip(`${esc(c.code || "")} · ${esc(c.currentId || "sem ID")}${c.host ? " · " + esc(c.host) : ""}`, { direction: "top" });
     camadasDados.addLayer(d);
   });
@@ -3588,9 +4101,10 @@ function renderResumoMapa(cob, contagem) {
           : s.plan === "planejada" ? `<span class="badge b-blue"><i></i>planejada (sem viagem)</span>`
           : n || siteVisitadoPorViagem(s) ? "" : `<span class="badge"><i></i>registrada</span>`);
       const ligadas = [m.coordenada && `${m.coordenada} coordenada`, m.texto && `${m.texto} texto`, m.manual && `${m.manual} manual`].filter(Boolean).join(" · ") || "—";
-      const semCoord = !numOk(s.lat) || !numOk(s.lon);
+      const ps = coordPar(s.lat, s.lon);
+      const semCoord = !ps;
       return `<tr>
-        <td><b>${esc(s.name)}</b>${s.aliases ? `<div class="coords">${esc(s.aliases)}</div>` : ""}${semCoord ? `<div class="coords">⚠ sem coordenada</div>` : `<div class="coords">${(+s.lat).toFixed(4)}, ${(+s.lon).toFixed(4)}</div>`}</td>
+        <td><b>${esc(s.name)}</b>${s.aliases ? `<div class="coords">${esc(s.aliases)}</div>` : ""}${semCoord ? `<div class="coords">⚠ sem coordenada</div>` : `<div class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)}</div>`}</td>
         <td>${sit}</td><td class="num">${n}</td><td class="coords" style="white-space:normal">${ligadas}</td>
         <td class="num">${+s.radius || SITE_RAIO_PADRAO} km</td>
         <td class="num"><button class="btn ghost sm" data-ir-site="${s.id}" ${semCoord ? "disabled" : ""}>Ver no mapa</button>
@@ -3605,7 +4119,7 @@ function renderResumoMapa(cob, contagem) {
 /* ---- localidades: criar / editar ---- */
 function siteFields() {
   return [
-    { key: "name", label: "Nome da localidade (ex.: Reserva Ducke)" },
+    { key: "name", label: "Nome da localidade (ex.: Reserva Ducke)", required: true },
     { key: "buscar", label: "🔎 Buscar coordenada pelo nome (OpenStreetMap)", type: "button", status: true },
     { key: "aliases", label: "Outros nomes, separados por vírgula — usados para ligar coletas pelo texto (ex.: ducke, rfad)" },
     { key: "lat", label: "Latitude", half: true, inputmode: "decimal" },
@@ -3640,9 +4154,9 @@ function editarSite(id, inicial = {}) {
     fields: siteFields(), values: s || inicial,
     onAction: act => { if (act === "buscar") buscarLugar(); else if (act === "gps") capturarGPS(); },
     onSave: d => {
-      const dados = { ...d, name: d.name.trim(), lat: normCell({ norm: "coord" }, d.lat), lon: normCell({ norm: "coord" }, d.lon),
+      const dados = { ...d, name: String(d.name || "").trim(), lat: normCell({ norm: "coord" }, d.lat), lon: normCell({ norm: "coord" }, d.lon),
         radius: String(Math.max(0.1, parseFloat(String(d.radius).replace(",", ".")) || SITE_RAIO_PADRAO)) };
-      if (!dados.name) return;
+      if (!dados.name) { toast("Preencha o nome da localidade."); return false; }
       if (s) {
         Object.assign(s, dados);
         // coletas ligadas manualmente acompanham a troca de nome
@@ -3675,18 +4189,19 @@ document.addEventListener("click", e => {
   const ir = e.target.closest("[data-ir-site]");
   if (ir && mapa) {
     const s = state.sites.find(x => x.id === ir.dataset.irSite);
-    if (s) { mapa.setView([+s.lat, +s.lon], 11); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    const ps = s && coordPar(s.lat, s.lon);
+    if (ps) { mapa.setView(ps, 11); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
   }
 });
 $("#btn-nova-site").addEventListener("click", () => editarSite(null));
 $("#mapa-filtro-hemi").addEventListener("change", e => {
   mapaSoHemiptera = !e.target.checked;
-  try { localStorage.setItem("phd-mapa-hemi", mapaSoHemiptera ? "hemi" : "todos"); } catch {}
+  lsSet("phd-mapa-hemi", mapaSoHemiptera ? "hemi" : "todos");
   desenharDadosMapa();
 });
 $("#mapa-celula").addEventListener("change", e => {
   mapaCelula = +e.target.value;
-  try { localStorage.setItem("phd-mapa-celula", String(mapaCelula)); } catch {}
+  lsSet("phd-mapa-celula", String(mapaCelula));
   desenharDadosMapa();
 });
 $("#mapa-grade-vazia").addEventListener("change", e => { mapaGradeVazia = e.target.checked; desenharDadosMapa(); });
@@ -3707,7 +4222,10 @@ $("#btn-minha-posicao").addEventListener("click", () => {
       .bindTooltip(`Você (±${Math.round(p.coords.accuracy)} m)`, { permanent: false });
     marcadorEu.addTo(camadasDados);
     mapa.setView(ll, Math.max(mapa.getZoom(), 11));
-    const perto = state.sites.filter(s => numOk(s.lat) && distKm(ll[0], ll[1], +s.lat, +s.lon) <= (+s.radius || SITE_RAIO_PADRAO));
+    const perto = state.sites.filter(s => {
+      const ps = coordPar(s.lat, s.lon);
+      return ps && distKm(ll[0], ll[1], ps[0], ps[1]) <= (+s.radius || SITE_RAIO_PADRAO);
+    });
     st.textContent = `±${Math.round(p.coords.accuracy)} m` + (perto.length ? ` · dentro de: ${perto.map(s => s.name).join(", ")}` : "");
   }, err => { st.textContent = err.code === 1 ? "permissão de localização negada" : "sem sinal de GPS"; },
   { enableHighAccuracy: true, timeout: 20000 });
@@ -3763,49 +4281,106 @@ function celulasComEsforco(tam) {
 function celulasPlanejadas(tam, excetoViagemId = null) {
   const k = new Set();
   state.sites.forEach(s => {
-    if (!numOk(s.lat) || !numOk(s.lon)) return;
+    const ps = coordPar(s.lat, s.lon);
+    if (!ps) return;
     const viaManual = s.plan === "planejada";
     const viaViagem = state.trips.some(t => t.id !== excetoViagemId && t.type === "campo" && !viagemEncerrada(t)
       && (!t.start || t.start >= hojeLocal()) && sitesDaViagem(t).ids.includes(s.id));
-    if (viaManual || viaViagem) k.add(chaveCelula(+s.lat, +s.lon, tam));
+    if (viaManual || viaViagem) k.add(chaveCelula(ps[0], ps[1], tam));
   });
   return k;
 }
 /* Distâncias em km num plano local (equiretangular): suficiente para ranquear. */
 const kmX = (lon, lat) => lon * 111.32 * Math.cos(lat * Math.PI / 180), kmY = lat => lat * 110.57;
-function distPontoSegKm(lat, lon, a, b) {
-  const px = kmX(lon, lat), py = kmY(lat);
-  const ax = kmX(a[0], lat), ay = kmY(a[1]), bx = kmX(b[0], lat), by = kmY(b[1]);
+function distPontoSegKm2(px, py, kx, ky, a, b) {
+  const ax = a[0] * kx, ay = a[1] * ky, bx = b[0] * kx, by = b[1] * ky;
   const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
   const t = L2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0;
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+  return ex * ex + ey * ey;
 }
-let cacheAcesso = null; // por tamanho de célula: Map chave -> { rio, dRio, cidade, dCid }
+let cacheAcesso = null; // por tamanho de célula: Map chave -> { rio, dRio, cidade, dCid, dBorda }
 function acessoDasCelulas(tam) {
   if (cacheAcesso?.tam === tam) return cacheAcesso.mapa;
-  const rios = geoAmazonia.rios.features.filter(f => f.properties.r <= 7).map(f => {
-    let x0 = 180, y0 = 90, x1 = -180, y1 = -90;
-    f.geometry.coordinates.forEach(l => l.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }));
-    return { nome: f.properties.n, linhas: f.geometry.coordinates, caixa: [x0, y0, x1, y1] };
+  const CHUNK = 16;
+  const rioBlocos = [];
+  geoAmazonia.rios.features.filter(f => f.properties.r <= 7).forEach(f => {
+    const nome = f.properties.n;
+    f.geometry.coordinates.forEach(l => {
+      for (let start = 1; start < l.length; start += CHUNK) {
+        const end = Math.min(start + CHUNK, l.length);
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+        for (let s = start; s < end; s++) {
+          const ax = l[s - 1][0], ay = l[s - 1][1], bx = l[s][0], by = l[s][1];
+          const xMin = ax < bx ? ax : bx, xMax = ax > bx ? ax : bx;
+          const yMin = ay < by ? ay : by, yMax = ay > by ? ay : by;
+          if (xMin < bx0) bx0 = xMin;
+          if (xMax > bx1) bx1 = xMax;
+          if (yMin < by0) by0 = yMin;
+          if (yMax > by1) by1 = yMax;
+        }
+        rioBlocos.push({ nome, pts: l, start, end, x0: bx0, y0: by0, x1: bx1, y1: by1, mx: l[start][0], my: l[start][1] });
+      }
+    });
   });
-  const bordas = [];
-  geoAmazonia.limite.features.forEach(f => (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates).forEach(p => p.forEach(anel => bordas.push(anel))));
+  const bordaBlocos = indexarLimite()?.blocos || [];
+  const cidades = geoAmazonia.cidades;
   const mapa = new Map();
+  const ky = 110.57;
   celulasDentro(tam).forEach(k => {
     const [i, j] = k.split(",").map(Number);
     const lat = (i + 0.5) * tam, lon = (j + 0.5) * tam;
-    let dRio = Infinity, rio = "";
-    rios.forEach(r => {
-      // pula rios cuja caixa já está mais longe que o melhor encontrado
-      const cx = Math.max(r.caixa[0] - lon, 0, lon - r.caixa[2]), cy = Math.max(r.caixa[1] - lat, 0, lat - r.caixa[3]);
-      if (Math.hypot(cx * 111 * Math.cos(lat * Math.PI / 180), cy * 111) > dRio) return;
-      r.linhas.forEach(l => { for (let s = 1; s < l.length; s++) { const d = distPontoSegKm(lat, lon, l[s - 1], l[s]); if (d < dRio) { dRio = d; rio = r.nome; } } });
-    });
-    let dBorda = Infinity;
-    bordas.forEach(l => { for (let s = 1; s < l.length; s++) { const d = distPontoSegKm(lat, lon, l[s - 1], l[s]); if (d < dBorda) dBorda = d; } });
-    let dCid = Infinity, cidade = "";
-    geoAmazonia.cidades.forEach(([nome, la, lo]) => { const d = Math.hypot(kmX(lo, lat) - kmX(lon, lat), kmY(la) - kmY(lat)); if (d < dCid) { dCid = d; cidade = nome; } });
-    mapa.set(k, { rio, dRio, cidade, dCid, dBorda });
+    const kx = 111.32 * Math.cos(lat * Math.PI / 180);
+    const px = lon * kx, py = lat * ky;
+
+    // 1º passo: cota superior justa pelo vértice-âncora de cada bloco → descarta ~98% dos blocos no 2º passo
+    let dRio2 = Infinity, rio = "";
+    for (let bi = 0; bi < rioBlocos.length; bi++) {
+      const bl = rioBlocos[bi];
+      const dx = bl.mx * kx - px, dy = bl.my * ky - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < dRio2) { dRio2 = d2; rio = bl.nome; }
+    }
+    for (let bi = 0; bi < rioBlocos.length; bi++) {
+      const bl = rioBlocos[bi];
+      const cx = (lon < bl.x0 ? bl.x0 - lon : lon > bl.x1 ? lon - bl.x1 : 0) * kx;
+      const cy = (lat < bl.y0 ? bl.y0 - lat : lat > bl.y1 ? lat - bl.y1 : 0) * ky;
+      if (cx * cx + cy * cy >= dRio2) continue;
+      const pts = bl.pts;
+      for (let s = bl.start; s < bl.end; s++) {
+        const d2 = distPontoSegKm2(px, py, kx, ky, pts[s - 1], pts[s]);
+        if (d2 < dRio2) { dRio2 = d2; rio = bl.nome; }
+      }
+    }
+
+    let dBorda2 = Infinity;
+    for (let bi = 0; bi < bordaBlocos.length; bi++) {
+      const bl = bordaBlocos[bi];
+      const dx = bl.mx * kx - px, dy = bl.my * ky - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < dBorda2) dBorda2 = d2;
+    }
+    for (let bi = 0; bi < bordaBlocos.length; bi++) {
+      const bl = bordaBlocos[bi];
+      const cx = (lon < bl.x0 ? bl.x0 - lon : lon > bl.x1 ? lon - bl.x1 : 0) * kx;
+      const cy = (lat < bl.y0 ? bl.y0 - lat : lat > bl.y1 ? lat - bl.y1 : 0) * ky;
+      if (cx * cx + cy * cy >= dBorda2) continue;
+      const r = bl.r, n = r.length;
+      for (let s = bl.start; s < bl.end; s++) {
+        const prev = s === 0 ? n - 1 : s - 1;
+        const d2 = distPontoSegKm2(px, py, kx, ky, r[prev], r[s]);
+        if (d2 < dBorda2) dBorda2 = d2;
+      }
+    }
+
+    let dCid2 = Infinity, cidade = "";
+    for (let ci = 0; ci < cidades.length; ci++) {
+      const c = cidades[ci];
+      const dx = c[2] * kx - px, dy = c[1] * ky - py;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < dCid2) { dCid2 = d2; cidade = c[0]; }
+    }
+    mapa.set(k, { rio, dRio: Math.sqrt(dRio2), cidade, dCid: Math.sqrt(dCid2), dBorda: Math.sqrt(dBorda2) });
   });
   cacheAcesso = { tam, mapa };
   return mapa;
@@ -3848,8 +4423,9 @@ function contribuicaoDaViagem(t) {
   const esforco = celulasComEsforco(tam), outras = celulasPlanejadas(tam, t.id);
   const amaz = geoAmazonia ? celulasDentro(tam) : null;
   let novas = 0, revisitas = 0;
-  new Set(sitesDaViagem(t).ids.map(id => state.sites.find(s => s.id === id)).filter(s => s && numOk(s.lat) && numOk(s.lon))
-    .map(s => chaveCelula(+s.lat, +s.lon, tam))).forEach(k => {
+  new Set(sitesDaViagem(t).ids.map(id => state.sites.find(s => s.id === id))
+    .map(s => s && coordPar(s.lat, s.lon)).filter(Boolean)
+    .map(p => chaveCelula(p[0], p[1], tam))).forEach(k => {
       if (amaz && !amaz.has(k)) return;
       if (esforco.has(k) || outras.has(k)) revisitas++; else novas++;
     });
@@ -3861,31 +4437,37 @@ function planejarNaLacuna(lac) {
   const perto = nomeLacuna(lac);
   openModal({
     title: "Planejar viagem para a lacuna",
-    fields: tripFields({ extra: true }),
+    fields: tripFields(),
     values: { type: "campo", status: "ideia", title: `Expedição — lacuna ${perto}`.trim(),
       location: [lac.cidade, lac.rio ? `rio ${lac.rio}` : ""].filter(Boolean).join(", "),
       notes: `Lacuna de amostragem: a ${kmTxt(lac.dGap)} da área amostrada mais próxima`
         + (lac.rio ? `; rio ${lac.rio} a ${kmTxt(lac.dRio)}` : "") + (lac.cidade ? `; ${lac.cidade} a ${kmTxt(lac.dCid)}.` : "."),
       siteIds: [] },
     onSave: d => {
+      const title = String(d.title || "").trim();
+      if (!title) { toast("Preencha o título da viagem."); return false; }
       const site = { id: uid(), name: `Lacuna — ${perto}`,
         aliases: "", lat: lac.lat.toFixed(4), lon: lac.lon.toFixed(4), radius: String(Math.round(mapaCelula * 55 / 2)), plan: "" };
       state.sites.push(site);
-      state.trips.push({ id: uid(), sisbio: false, sisgen: false, ...d, siteIds: [...(d.siteIds || []), site.id] });
+      state.trips.push({ id: uid(), sisbio: false, sisgen: false, ...d, title, siteIds: [...(d.siteIds || []), site.id] });
       toast(`Viagem e localidade “${site.name}” criadas em Campo & Viagens.`);
     },
   });
 }
 function verViagemNoMapa(tripId) {
   const t = state.trips.find(x => x.id === tripId);
-  const sites = sitesDaViagem(t).ids.map(id => state.sites.find(s => s.id === id)).filter(s => s && numOk(s.lat) && numOk(s.lon));
+  if (!t) return;
+  const pts = sitesDaViagem(t).ids
+    .map(id => state.sites.find(s => s.id === id))
+    .map(s => s && coordPar(s.lat, s.lon))
+    .filter(Boolean);
+  if (pts.length) {
+    mapaFocoPendente = () => {
+      if (pts.length === 1) mapa.setView(pts[0], 9);
+      else mapa.fitBounds(pts, { padding: [60, 60], maxZoom: 9 });
+    };
+  }
   document.querySelector('#tabs [data-view="mapa"]').click();
-  const ir = () => {
-    if (!mapa) return setTimeout(ir, 150);
-    if (sites.length === 1) mapa.setView([+sites[0].lat, +sites[0].lon], 9);
-    else if (sites.length) mapa.fitBounds(sites.map(s => [+s.lat, +s.lon]), { padding: [60, 60], maxZoom: 9 });
-  };
-  setTimeout(ir, 200);
 }
 document.addEventListener("click", e => {
   const lac = e.target.closest("[data-planejar-lacuna]");
@@ -4036,6 +4618,10 @@ function toISODate(v) {
   }
   let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (m) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+  // ano-mês (2026-03) ou ano isolado (2026): preserva sem deslocamento de fuso UTC-4
+  m = s.match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return `${m[1]}-${pad2(m[2])}`;
+  if (/^\d{4}$/.test(s)) return s;
   m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
   if (m) {
     let [, a, b, y] = m;
@@ -4044,26 +4630,36 @@ function toISODate(v) {
     return `${y}-${pad2(b)}-${pad2(a)}`;            // padrão brasileiro dd/mm
   }
   const t = Date.parse(s);
-  if (!isNaN(t)) { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+  if (!isNaN(t)) {
+    const d = new Date(t);
+    const utc = /^\d{4}-/.test(s) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+    const y = utc ? d.getUTCFullYear() : d.getFullYear();
+    const mo = utc ? d.getUTCMonth() + 1 : d.getMonth() + 1;
+    const da = utc ? d.getUTCDate() : d.getDate();
+    return `${y}-${pad2(mo)}-${pad2(da)}`;
+  }
   return s; // não reconhecida: preserva o texto original
 }
 function toCoord(v, hemi) {
   let s = clean(v);
   if (!s) return "";
-  let sign = 1;
   const h = (clean(hemi) || (s.match(/[NSEWLO]\s*$/i) || [""])[0]).toUpperCase().trim();
-  if (h === "S" || h === "W" || h === "O") sign = -1;
+  const hSign = (h === "S" || h === "W" || h === "O") ? -1 : (h === "N" || h === "E" || h === "L") ? 1 : 0;
   s = s.replace(/[NSEWLO]\s*$/i, "").trim();
-  const dms = s.match(/^(-?\d+(?:[.,]\d+)?)\s*[°º:\s]\s*(\d+(?:[.,]\d+)?)?\s*['′:\s]?\s*(\d+(?:[.,]\d+)?)?\s*["″]?$/);
+  const dms = s.match(/^([+-]?\d+(?:[.,]\d+)?)\s*[°º:\s]\s*(\d+(?:[.,]\d+)?)?\s*['′:\s]?\s*(\d+(?:[.,]\d+)?)?\s*["″]?$/);
   if (dms) {
     const [, dd, mm, ss] = dms;
-    const deg = Math.abs(parseFloat(dd.replace(",", ".")));
-    const val = deg + (parseFloat((mm || "0").replace(",", ".")) / 60) + (parseFloat((ss || "0").replace(",", ".")) / 3600);
-    const neg = parseFloat(dd.replace(",", ".")) < 0 ? -1 : 1;
-    return String(+(sign * neg * val).toFixed(6));
+    const dNum = parseFloat(dd.replace(",", "."));
+    const val = Math.abs(dNum) + (parseFloat((mm || "0").replace(",", ".")) / 60) + (parseFloat((ss || "0").replace(",", ".")) / 3600);
+    const sign = hSign || (/^\s*-/.test(dd) ? -1 : 1);
+    return Number.isFinite(val) ? (val === 0 ? "0" : String(+(sign * val).toFixed(6))) : "";
   }
-  const num = parseFloat(s.replace(",", "."));
-  return isNaN(num) ? "" : String(+(sign * Math.abs(num) * (num < 0 ? -1 : 1)).toFixed(6));
+  const sNorm = s.replace(",", ".");
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(sNorm)) return "";
+  const num = Number(sNorm);
+  if (!Number.isFinite(num)) return "";
+  const sign = hSign || (num < 0 ? -1 : 1);
+  return String(+(sign * Math.abs(num)).toFixed(6));
 }
 const YES = new Set(["sim", "s", "yes", "y", "true", "1", "x", "ok", "verdadeiro"]);
 const toYesNo = v => (YES.has(normTxt(v)) ? "sim" : "nao");
@@ -4210,6 +4806,7 @@ function impValue(field, row) {
 const impModal = $("#import-modal");
 function impReset() {
   impRows = null; impSheets = null; impHeaders = []; impMap = {}; impHemi = {};
+  impMode = "add";
   $("#imp-step1").style.display = ""; $("#imp-step2").style.display = "none";
   $("#imp-sheet-wrap").style.display = "none"; $("#imp-error").style.display = "none";
   $("#imp-file").value = ""; $("#imp-run").disabled = true;
@@ -4448,9 +5045,19 @@ function renderDash() {
   renderDashLab();
 }
 /* Progresso do laboratório: uma barra por etapa, dividida em concluído / em andamento / falhou.
- * A base dos loci são as coletas com DNA extraído (ou todas, enquanto nenhuma tiver). */
+ * A base dos loci são as coletas com DNA extraído (ou todas, enquanto nenhuma tiver).
+ * Por padrão considera só espécimes em Hemiptera (foco do doutorado), igual ao Mapa. */
+let dashLabSoHemiptera = (() => { try { return localStorage.getItem("phd-dash-lab-hemi") !== "todos"; } catch { return true; } })();
+$("#dash-lab-hemi").addEventListener("change", e => {
+  dashLabSoHemiptera = e.target.checked;
+  lsSet("phd-dash-lab-hemi", dashLabSoHemiptera ? "hemi" : "todos");
+  renderDashLab();
+});
 function renderDashLab() {
-  const C = state.collections, total = C.length;
+  const cb = $("#dash-lab-hemi");
+  if (cb) cb.checked = dashLabSoHemiptera;
+  const C = dashLabSoHemiptera ? state.collections.filter(ehHemiptera) : state.collections;
+  const total = C.length;
   const comDNA = C.filter(c => c.dna === "extraído").length;
   const conta = (k, v) => C.filter(c => c[k] === v).length;
   const linha = (rotulo, base, ok, meio, falha, legenda) => {
@@ -4477,7 +5084,7 @@ function renderDashLab() {
     ${linha("Genoma", baseLoci, gen, genEnv, 0, `Genoma: ${gen} sequenciados ou montados, ${genEnv} enviados`)}
     <div class="lab-legenda"><span><i class="ok"></i>concluído</span><span><i class="meio"></i>em andamento / PCR ok</span><span><i class="falha"></i>falhou</span>
       <span class="lab-gb">GenBank: <b>${comAcesso}</b> ${comAcesso === 1 ? "coleta" : "coletas"} com acesso</span></div>`
-    : `<div class="empty">Nenhuma coleta ainda.</div>`;
+    : `<div class="empty">${dashLabSoHemiptera && state.collections.length ? "Nenhuma coleta em Hemiptera ainda — desmarque “Só Hemiptera” para ver todas." : "Nenhuma coleta ainda."}</div>`;
 }
 
 /* ================= render ================= */

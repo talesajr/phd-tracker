@@ -14,5 +14,28 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nova coleta",
+      "short_name": "Nova coleta",
+      "description": "Registrar uma nova coleta em campo",
+      "url": "./index.html?acao=nova-coleta#coll",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Mapa",
+      "short_name": "Mapa",
+      "description": "Abrir o mapa de coletas e lacunas na Amazônia",
+      "url": "./index.html#mapa",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Campo & Viagens",
+      "short_name": "Campo",
+      "description": "Ver expedições e planejamento de campo",
+      "url": "./index.html#trip",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }
