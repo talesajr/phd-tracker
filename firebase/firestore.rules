@@ -1,8 +1,12 @@
 // Regras de segurança do Firestore para o PhD Tracker.
 // Onde colar: console.firebase.google.com → Firestore Database → aba "Regras" → Publicar.
 //
-// Cada usuário só enxerga e grava o próprio documento (o id do documento é o uid
-// da conta). Sem login, ninguém lê nada — é o banco que garante isso, não o app.
+// Cada usuário só enxerga e grava os próprios dados:
+// - /app_state/{uid}: documento legado (versões anteriores) + cabeçalho de migração/sincronização
+// - /app_state/{uid}/lists/{listName}: um documento por lista (activities, grants, costs,
+//   manuscripts, trips, collections, samples, hostMap, sites, permits, expenses, settings
+//   e listas futuras como cultures, taxa e checklistMeta).
+// Sem login, ninguém lê nada — é o banco que garante isso, não o app.
 
 rules_version = '2';
 service cloud.firestore {
@@ -10,6 +14,11 @@ service cloud.firestore {
 
     match /app_state/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      // Documentos particionados por lista (1 MiB individual por lista).
+      match /lists/{listName} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
     }
 
     // Qualquer outro caminho fica bloqueado.

@@ -1,13 +1,32 @@
 /* Service worker do PhD Tracker: deixa o app abrir sem internet (campo).
  * Só cuida dos arquivos do próprio site — chamadas ao Firebase/Supabase passam direto. */
-const CACHE = "phd-tracker-v7";
+const CACHE = "phd-tracker-v8";
 const SHELL = [
   "./",
   "./index.html",
+  "./styles.css",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
   "./apple-touch-icon.png",
+  "./data/expedition-playbooks.js",
+  "./js/app.js",
+  "./js/config.js",
+  "./js/norm.js",
+  "./js/state.js",
+  "./js/ui.js",
+  "./js/sync.js",
+  "./js/geo.js",
+  "./js/gbif.js",
+  "./js/export.js",
+  "./js/import.js",
+  "./js/views/dash.js",
+  "./js/views/cron.js",
+  "./js/views/coll.js",
+  "./js/views/fund.js",
+  "./js/views/manu.js",
+  "./js/views/trip.js",
+  "./js/views/mapa.js",
   "./vendor/leaflet/leaflet.min.js",
   "./vendor/leaflet/leaflet.min.css",
   "./vendor/leaflet/images/layers.png",
@@ -64,13 +83,17 @@ self.addEventListener("fetch", (e) => {
   }
 
   // Demais arquivos: cache primeiro, atualizando em segundo plano.
-  const esperaAsset = /\.(js|css|json|webmanifest|png|jpg|jpeg|svg|ico)$/i.test(reqUrl.pathname);
+  // Bloqueia cache de respostas HTML para .js/.css/assets (protege módulos ES contra portais cativos).
+  const esperaAsset = /\.(js|mjs|css|json|webmanifest|png|jpg|jpeg|svg|ico)$/i.test(reqUrl.pathname);
+  const esperaJsOuCss = /\.(js|mjs|css)$/i.test(reqUrl.pathname);
   let putDone = Promise.resolve();
   const net = fetch(req)
     .then((res) => {
       const ct = (res.headers.get("content-type") || "").toLowerCase();
       const mesmaOrigem = !res.url || new URL(res.url).origin === self.location.origin;
-      if (res.ok && mesmaOrigem && !(esperaAsset && ct.includes("text/html"))) {
+      const ehHtml = ct.includes("text/html") || ct.includes("application/xhtml");
+      const validoParaCache = res.ok && mesmaOrigem && !(esperaAsset && ehHtml) && !(esperaJsOuCss && (!ct || ehHtml));
+      if (validoParaCache) {
         const copy = res.clone();
         putDone = caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
       }
