@@ -112,12 +112,12 @@ export function initTheme() {
 
 /* ================= roteamento e renderização sob demanda por aba ================= */
 
-const registeredViews = new Map(); // name -> { render, onShow }
+const registeredViews = new Map(); // name -> { render, onShow, onHide }
 const dirtyViews = new Set();
 let currentView = "dash";
 
-export function registerView(name, renderFn, { onShow } = {}) {
-  registeredViews.set(name, { render: renderFn, onShow });
+export function registerView(name, renderFn, { onShow, onHide } = {}) {
+  registeredViews.set(name, { render: renderFn, onShow, onHide });
   dirtyViews.add(name);
 }
 
@@ -191,6 +191,13 @@ function syncQuickCaptureFab(view) {
 
 export function switchView(view, { updateHash = true } = {}) {
   if (!VIEWS.has(view)) view = "dash";
+  const prevView = currentView;
+  if (prevView !== view) {
+    const prevEntry = registeredViews.get(prevView);
+    if (prevEntry && typeof prevEntry.onHide === "function") {
+      try { prevEntry.onHide(); } catch {}
+    }
+  }
   currentView = view;
   if (typeof document !== "undefined") {
     document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
@@ -449,8 +456,7 @@ export function initModal() {
     if (![...sel.options].some(o => o.value === g)) sel.add(new Option(g, g));
     sel.value = g;
     sel.classList.remove("ajustado");
-    void sel.offsetWidth;
-    sel.classList.add("ajustado");
+    requestAnimationFrame(() => sel.classList.add("ajustado"));
   });
 
   // coordenada digitada à mão: a precisão do GPS deixa de valer
@@ -502,17 +508,20 @@ export function openModal({ title, fields, values = {}, onSave, onDelete, onActi
   $("#modal-title").textContent = title;
   const wrap = $("#modal-fields");
   wrap.innerHTML = "";
+  const frag = typeof document.createDocumentFragment === "function" ? document.createDocumentFragment() : wrap;
   // campos com `more: true` vão para uma seção recolhível "Mais campos"
   let mais = null;
+  let maisBody = null;
   const pend = new Map(); // container -> linha de dois campos esperando o par
   const destino = f => {
-    if (!f.more) return wrap;
+    if (!f.more) return frag;
     if (!mais) {
       mais = document.createElement("details");
       mais.className = "mais-campos";
       mais.innerHTML = `<summary>Mais campos</summary><div class="mais-corpo"></div>`;
+      maisBody = mais.querySelector(".mais-corpo");
     }
-    return mais.querySelector(".mais-corpo");
+    return maisBody;
   };
   const fechar = c => { if (pend.get(c)) { c.appendChild(pend.get(c)); pend.delete(c); } };
   fields.forEach(f => {
@@ -558,8 +567,9 @@ export function openModal({ title, fields, values = {}, onSave, onDelete, onActi
       alvo.appendChild(div);
     }
   });
-  fechar(wrap);
-  if (mais) { fechar(mais.querySelector(".mais-corpo")); wrap.appendChild(mais); }
+  fechar(frag);
+  if (mais) { fechar(maisBody); frag.appendChild(mais); }
+  if (frag !== wrap) wrap.appendChild(frag);
   $("#modal-delete").style.display = onDelete ? "" : "none";
   modalCtx = { onSave, onDelete, onAction, dirtyLists, saveViews };
   modal.showModal();

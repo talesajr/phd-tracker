@@ -99,18 +99,45 @@ export function normalizeState(s) {
 }
 
 export const semCarimbo = item => {
-  const { _u, ...resto } = item;
-  return JSON.stringify(resto);
+  if (!item || typeof item !== "object" || !("_u" in item)) return JSON.stringify(item);
+  try {
+    const u = item._u;
+    item._u = undefined;
+    try {
+      return JSON.stringify(item);
+    } finally {
+      item._u = u;
+    }
+  } catch {
+    const { _u, ...resto } = item;
+    return JSON.stringify(resto);
+  }
 };
 
-let lastSaved = new Map(); // id -> { list, content }
+let lastSavedByList = new Map(); // listName -> Map<id, content>
+let stateRevision = 1;
+
+function ensureSavedMap(listName) {
+  let m = lastSavedByList.get(listName);
+  if (!m) {
+    m = new Map();
+    lastSavedByList.set(listName, m);
+  }
+  return m;
+}
+
+export function getStateRevision() {
+  return stateRevision;
+}
 
 export function snapshotSaved(target = state) {
-  lastSaved = new Map();
+  lastSavedByList = new Map();
   LISTS.forEach(k => {
+    const m = new Map();
     (target[k] || []).forEach(it => {
-      if (it && it.id) lastSaved.set(it.id, { list: k, content: semCarimbo(it) });
+      if (it && it.id) m.set(it.id, semCarimbo(it));
     });
+    lastSavedByList.set(k, m);
   });
 }
 
@@ -245,55 +272,164 @@ export function consumeLegacyLocal() {
 
 export function getState() { return state; }
 
+let persistTimer = null;
+let persistPending = false;
+let lastPersistAt = 0;
+const PERSIST_DEBOUNCE_MS = 180;
+
+const hasRealBrowserLifecycle = () =>
+  typeof window !== "undefined"
+  && typeof window.addEventListener === "function"
+  && typeof document !== "undefined"
+  && typeof document.visibilityState === "string";
+
+export function flushSaveLocal() {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persistPending = false;
+  lastPersistAt = Date.now();
+  return lsSet(LS_KEY, JSON.stringify(state));
+}
+
+export function saveLocal() {
+  return flushSaveLocal();
+}
+
+function scheduleSaveLocal(defer = false) {
+  if (!hasRealBrowserLifecycle()) {
+    return flushSaveLocal();
+  }
+  const now = Date.now();
+  if (!defer && !persistPending && (now - lastPersistAt) >= PERSIST_DEBOUNCE_MS) {
+    return flushSaveLocal();
+  }
+  persistPending = true;
+  if (persistTimer !== null) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    if (persistPending) flushSaveLocal();
+  }, PERSIST_DEBOUNCE_MS);
+  if (persistTimer && typeof persistTimer.unref === "function") persistTimer.unref();
+  return true;
+}
+
+if (hasRealBrowserLifecycle()) {
+  const flushIfPending = () => { if (persistPending) flushSaveLocal(); };
+  window.addEventListener("pagehide", flushIfPending);
+  window.addEventListener("beforeunload", flushIfPending);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushIfPending();
+  });
+}
+
 export function setState(next, { persist = true, snapshot = true } = {}) {
   state = normalizeState(next);
   state._mergeV = 1;
   LEGACY_LOCAL = false;
+  stateRevision++;
   if (persist) saveLocal();
   if (snapshot) snapshotSaved(state);
   return state;
 }
 
-export function saveLocal() {
-  return lsSet(LS_KEY, JSON.stringify(state));
-}
-
-export function stampChanges() {
+export function stampChanges(opts) {
   const agora = Date.now();
-  const vistos = new Set();
   const changedLists = new Set();
-  LISTS.forEach(k => state[k].forEach(it => {
-    if (!it || !it.id) return;
-    vistos.add(it.id);
-    const c = semCarimbo(it);
-    const prev = lastSaved.get(it.id);
-    if (!prev || prev.content !== c || prev.list !== k) {
-      it._u = agora;
-      delete state._deleted[it.id];
-      delete state._delList[it.id];
-      lastSaved.set(it.id, { list: k, content: c });
-      changedLists.add(k);
+
+  let targetLists = LISTS;
+  if (opts && opts.lists) {
+    const raw = Array.isArray(opts.lists) || opts.lists instanceof Set ? [...opts.lists] : [opts.lists];
+    const filtered = [...new Set(raw)].filter(k => LISTS.includes(k));
+    if (filtered.length) targetLists = filtered;
+  }
+
+  // Caminho rápido O(1) para edição pontual (ex.: uma célula na Planilha)
+  if (targetLists.length === 1 && opts && Array.isArray(opts.ids) && opts.ids.length > 0) {
+    const k = targetLists[0];
+    const listMap = ensureSavedMap(k);
+    for (const id of opts.ids) {
+      if (!id) continue;
+      const it = lookupItemById(k, id);
+      if (it) {
+        const c = semCarimbo(it);
+        if (listMap.get(id) !== c) {
+          it._u = agora;
+          delete state._deleted[id];
+          delete state._delList[id];
+          listMap.set(id, c);
+          changedLists.add(k);
+        }
+      } else if (listMap.has(id)) {
+        state._deleted[id] = agora;
+        state._delList[id] = k;
+        listMap.delete(id);
+        changedLists.add(k);
+      }
     }
-  }));
-  lastSaved.forEach((meta, id) => {
-    if (!vistos.has(id)) {
-      state._deleted[id] = agora;
-      state._delList[id] = meta.list;
-      lastSaved.delete(id);
-      changedLists.add(meta.list);
+    return changedLists;
+  }
+
+  const allVistos = targetLists === LISTS ? new Set() : null;
+  const listVistos = new Map();
+
+  for (const k of targetLists) {
+    const listMap = ensureSavedMap(k);
+    const vistos = new Set();
+    listVistos.set(k, vistos);
+    const arr = state[k] || [];
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i];
+      if (!it || !it.id) continue;
+      vistos.add(it.id);
+      if (allVistos) allVistos.add(it.id);
+      const c = semCarimbo(it);
+      if (listMap.get(it.id) !== c) {
+        it._u = agora;
+        delete state._deleted[it.id];
+        delete state._delList[it.id];
+        listMap.set(it.id, c);
+        changedLists.add(k);
+      }
     }
-  });
+  }
+
+  for (const k of targetLists) {
+    const listMap = ensureSavedMap(k);
+    const vistos = allVistos || listVistos.get(k);
+    listMap.forEach((_, id) => {
+      if (!vistos.has(id)) {
+        state._deleted[id] = agora;
+        state._delList[id] = k;
+        listMap.delete(id);
+        changedLists.add(k);
+      } else if (allVistos && !listVistos.get(k).has(id)) {
+        // item movido para outra lista: remove da lista antiga sem criar tombstone
+        listMap.delete(id);
+        changedLists.add(k);
+      }
+    });
+  }
+
   return changedLists;
 }
 
 export function save(opts = {}) {
-  const changed = stampChanges();
-  if (opts && opts.dirtyLists) {
-    const extra = Array.isArray(opts.dirtyLists) ? opts.dirtyLists : [opts.dirtyLists];
-    extra.forEach(k => { if (LISTS.includes(k)) changed.add(k); });
+  const requestedLists = opts && opts.dirtyLists
+    ? (Array.isArray(opts.dirtyLists) ? opts.dirtyLists : [opts.dirtyLists]).filter(k => LISTS.includes(k))
+    : null;
+  const changed = stampChanges(
+    requestedLists && requestedLists.length
+      ? { lists: requestedLists, ids: opts.dirtyIds }
+      : undefined,
+  );
+  if (requestedLists) {
+    requestedLists.forEach(k => changed.add(k));
   }
   state._updatedAt = Date.now();
-  saveLocal();
+  stateRevision++;
+  scheduleSaveLocal(!!opts?.deferPersist);
   const dirtyListArr = [...changed];
   saveListeners.forEach(fn => {
     try {
@@ -336,6 +472,7 @@ export function limparRestauracaoPendente() {
 export function replaceState(novo) {
   state = normalizeState(novo);
   state._mergeV = 1;
+  stateRevision++;
   LISTS.forEach(k => state[k].forEach(it => {
     if (it && typeof it === "object" && !it.id) it.id = uid();
   }));
@@ -352,6 +489,7 @@ export function replaceState(novo) {
   // na próxima sincronização, o que estiver na nuvem e não no backup também sai
   restauracaoPendente = { ids: new Set(LISTS.flatMap(k => state[k].map(it => it.id))), em: agora };
   salvarRestauracaoPendente();
+  saveLocal();
   save({ dirtyLists: [...LISTS] });
 }
 
@@ -389,9 +527,108 @@ export function getUsdBrl() {
   return Number.isFinite(raw) && raw > 0 ? raw : USD_BRL_DEFAULT;
 }
 
-/* ================= helpers relacionais compartilhados ================= */
+/* ================= índices O(1) auto-validados e helpers relacionais ================= */
 
-export const mapaAprendido = host => state.hostMap.find(m => m.id === "h:" + normTxt(host))?.group || "";
+const idIndexCache = new Map(); // listName -> { arr, len, rev, map: Map<id, { item, idx }> }
+
+function rebuildIdIndex(listName, arr) {
+  const map = new Map();
+  for (let i = 0; i < arr.length; i++) {
+    const it = arr[i];
+    if (it && it.id && !map.has(it.id)) {
+      map.set(it.id, { item: it, idx: i });
+    }
+  }
+  const entry = { arr, len: arr.length, rev: stateRevision, map };
+  idIndexCache.set(listName, entry);
+  return entry;
+}
+
+function lookupItemById(listName, id) {
+  if (!id) return null;
+  const arr = state[listName];
+  if (!Array.isArray(arr) || !arr.length) return null;
+  let cache = idIndexCache.get(listName);
+  if (!cache || cache.arr !== arr || cache.len !== arr.length) {
+    cache = rebuildIdIndex(listName, arr);
+  }
+  const hit = cache.map.get(id);
+  if (hit) {
+    if (arr[hit.idx] === hit.item && hit.item.id === id) return hit.item;
+    cache = rebuildIdIndex(listName, arr);
+    return cache.map.get(id)?.item || null;
+  }
+  if (cache.rev !== stateRevision) {
+    cache = rebuildIdIndex(listName, arr);
+    return cache.map.get(id)?.item || null;
+  }
+  return null;
+}
+
+const siteMetaCache = new WeakMap();
+
+function getSiteMeta(s) {
+  let m = siteMetaCache.get(s);
+  if (
+    m
+    && m.name === s.name
+    && m.aliases === s.aliases
+    && m.lat === s.lat
+    && m.lon === s.lon
+    && m.radius === s.radius
+  ) {
+    return m;
+  }
+  const termos = [s.name, ...String(s.aliases || "").split(",")].map(normTxt).filter(t => t.length >= 2);
+  m = {
+    name: s.name,
+    aliases: s.aliases,
+    lat: s.lat,
+    lon: s.lon,
+    radius: s.radius,
+    normName: normTxt(s.name),
+    coords: coordPar(s.lat, s.lon),
+    radKm: +s.radius || SITE_RAIO_PADRAO,
+    termos,
+    paddedTermos: termos.map(t => " " + t + " "),
+  };
+  siteMetaCache.set(s, m);
+  return m;
+}
+
+let siteNameCache = { arr: null, len: -1, rev: -1, map: new Map() };
+
+function rebuildSiteNameIndex(arr) {
+  const map = new Map();
+  for (let i = 0; i < arr.length; i++) {
+    const s = arr[i];
+    if (!s) continue;
+    const norm = getSiteMeta(s).normName;
+    if (norm && !map.has(norm)) map.set(norm, s);
+  }
+  siteNameCache = { arr, len: arr.length, rev: stateRevision, map };
+  return siteNameCache;
+}
+
+export function siteByName(name) {
+  const norm = normTxt(name);
+  if (!norm) return null;
+  const arr = state.sites;
+  if (!Array.isArray(arr) || !arr.length) return null;
+  if (siteNameCache.arr !== arr || siteNameCache.len !== arr.length || siteNameCache.rev !== stateRevision) {
+    rebuildSiteNameIndex(arr);
+  }
+  const hit = siteNameCache.map.get(norm);
+  if (hit && getSiteMeta(hit).normName === norm) return hit;
+  // fallback caso o nome de um sítio tenha mudado in-place sem bump de stateRevision
+  rebuildSiteNameIndex(arr);
+  return siteNameCache.map.get(norm) || null;
+}
+
+export const mapaAprendido = host => {
+  if (!host) return "";
+  return lookupItemById("hostMap", "h:" + normTxt(host))?.group || "";
+};
 
 /* Q14: hospedeiro já aprovado antes preenche o grupo sozinho (se estiver vazio). */
 export function preencherGrupoAprendido(rec) {
@@ -402,41 +639,86 @@ export function preencherGrupoAprendido(rec) {
 }
 
 export function siteById(id) {
-  if (!id) return null;
-  return state.sites.find(s => s && s.id === id) || null;
+  return lookupItemById("sites", id);
 }
 
-export const siteTermos = s => [s.name, ...String(s.aliases || "").split(",")].map(normTxt).filter(t => t.length >= 2);
+export const siteTermos = s => (s ? getSiteMeta(s).termos : []);
+
+const siteDeCache = new WeakMap();
 
 /* A que localidade esta coleta pertence? Manual (siteId ou nome legado) vence coordenada, que vence texto. */
 export function siteDe(c) {
   if (!c) return null;
+  const sites = state.sites || [];
+  const cached = siteDeCache.get(c);
+  if (
+    cached
+    && cached.sitesArr === sites
+    && cached.sitesLen === sites.length
+    && cached.rev === stateRevision
+    && cached.siteId === c.siteId
+    && cached.site === c.site
+    && cached.lat === c.lat
+    && cached.lon === c.lon
+    && cached.locality === c.locality
+  ) {
+    return cached.res;
+  }
+
+  let res = null;
   if (c.siteId) {
     const s = siteById(c.siteId);
-    if (s) return { s, modo: "manual" };
+    if (s) res = { s, modo: "manual" };
   }
-  if (c.site) {
-    const s = state.sites.find(x => normTxt(x.name) === normTxt(c.site));
-    if (s) return { s, modo: "manual" };
+  if (!res && c.site) {
+    const s = siteByName(c.site);
+    if (s) res = { s, modo: "manual" };
   }
-  const pc = coordPar(c.lat, c.lon);
-  if (pc) {
-    let melhor = null;
-    state.sites.forEach(s => {
-      const ps = coordPar(s.lat, s.lon);
-      if (!ps) return;
-      const d = distKm(pc[0], pc[1], ps[0], ps[1]);
-      if (d <= (+s.radius || SITE_RAIO_PADRAO) && (!melhor || d < melhor.d)) melhor = { s, d };
-    });
-    return melhor ? { s: melhor.s, modo: "coordenada" } : null;
-  }
-  const loc = " " + normTxt(c.locality) + " ";
-  if (loc.trim()) {
-    for (const s of state.sites) {
-      if (siteTermos(s).some(t => loc.includes(" " + t + " "))) return { s, modo: "texto" };
+  if (!res) {
+    const pc = coordPar(c.lat, c.lon);
+    if (pc) {
+      let melhor = null;
+      for (let i = 0; i < sites.length; i++) {
+        const s = sites[i];
+        if (!s) continue;
+        const meta = getSiteMeta(s);
+        const ps = meta.coords;
+        if (!ps) continue;
+        const d = distKm(pc[0], pc[1], ps[0], ps[1]);
+        if (d <= meta.radKm && (!melhor || d < melhor.d)) melhor = { s, d };
+      }
+      if (melhor) res = { s: melhor.s, modo: "coordenada" };
+    } else if (c.locality) {
+      const locNorm = normTxt(c.locality);
+      if (locNorm) {
+        const loc = " " + locNorm + " ";
+        outer: for (let i = 0; i < sites.length; i++) {
+          const s = sites[i];
+          if (!s) continue;
+          const pt = getSiteMeta(s).paddedTermos;
+          for (let j = 0; j < pt.length; j++) {
+            if (loc.includes(pt[j])) {
+              res = { s, modo: "texto" };
+              break outer;
+            }
+          }
+        }
+      }
     }
   }
-  return null;
+
+  siteDeCache.set(c, {
+    sitesArr: sites,
+    sitesLen: sites.length,
+    rev: stateRevision,
+    siteId: c.siteId,
+    site: c.site,
+    lat: c.lat,
+    lon: c.lon,
+    locality: c.locality,
+    res,
+  });
+  return res;
 }
 
 /* Ponto de cada coleta no mapa: a própria coordenada, ou o centro da localidade. */
@@ -444,23 +726,30 @@ export function pontoDaColeta(c) {
   const pc = coordPar(c.lat, c.lon);
   if (pc) return { lat: pc[0], lon: pc[1], proprio: true };
   const v = siteDe(c);
-  const ps = v && coordPar(v.s.lat, v.s.lon);
+  const ps = v && getSiteMeta(v.s).coords;
   return ps ? { lat: ps[0], lon: ps[1], proprio: false } : null;
 }
 
 export const viagemEncerrada = t => t.status === "cancelada" || t.status === "concluida";
 
 export function sitesDaViagem(t) {
-  const validos = id => state.sites.some(s => s.id === id);
+  const validos = id => Boolean(siteById(id));
   // vínculo definido no formulário vale como está (inclusive vazio = nenhuma localidade)
   if (t.siteIdsManual || (Array.isArray(t.siteIds) && t.siteIds.some(validos))) {
     return { ids: (t.siteIds || []).filter(validos), sugerido: false };
   }
   const txt = " " + normTxt(`${t.location || ""} ${t.title || ""}`) + " ";
-  return {
-    ids: state.sites.filter(s => siteTermos(s).some(k => txt.includes(" " + k + " "))).map(s => s.id),
-    sugerido: true,
-  };
+  const ids = [];
+  const sites = state.sites || [];
+  for (let i = 0; i < sites.length; i++) {
+    const s = sites[i];
+    if (!s) continue;
+    const pt = getSiteMeta(s).paddedTermos;
+    for (let j = 0; j < pt.length; j++) {
+      if (txt.includes(pt[j])) { ids.push(s.id); break; }
+    }
+  }
+  return { ids, sugerido: true };
 }
 
 /* Próxima viagem de campo (não encerrada, sem data ou com data a partir de hoje). */
@@ -509,7 +798,7 @@ export function permitsForSite(siteOrId, { includeUmbrella = true } = {}) {
 }
 
 export function permitsForTrip(tripOrId, { includeUmbrella = true } = {}) {
-  const trip = typeof tripOrId === "string" ? (state.trips || []).find(t => t && t.id === tripOrId) : tripOrId;
+  const trip = typeof tripOrId === "string" ? lookupItemById("trips", tripOrId) : tripOrId;
   if (!trip) return [];
   const seen = new Set();
   const out = [];
@@ -538,10 +827,38 @@ export function expensesForBucket(bucket, { grantId } = {}) {
   return (state.expenses || []).filter(e => e && e.bucket === bucket && (!grantId || e.grantId === grantId));
 }
 
+let sampledSitesCache = { colls: null, collsLen: -1, sites: null, sitesLen: -1, rev: -1, all: new Set(), hemi: new Set() };
+
+function getSampledSiteIds(hemiOnly) {
+  const colls = state.collections || [];
+  const sites = state.sites || [];
+  if (
+    sampledSitesCache.colls !== colls
+    || sampledSitesCache.collsLen !== colls.length
+    || sampledSitesCache.sites !== sites
+    || sampledSitesCache.sitesLen !== sites.length
+    || sampledSitesCache.rev !== stateRevision
+  ) {
+    const all = new Set();
+    const hemi = new Set();
+    for (let i = 0; i < colls.length; i++) {
+      const c = colls[i];
+      if (!c) continue;
+      const v = siteDe(c);
+      if (v) {
+        all.add(v.s.id);
+        if (ehHemiptera(c)) hemi.add(v.s.id);
+      }
+    }
+    sampledSitesCache = { colls, collsLen: colls.length, sites, sitesLen: sites.length, rev: stateRevision, all, hemi };
+  }
+  return hemiOnly ? sampledSitesCache.hemi : sampledSitesCache.all;
+}
+
 export function effectiveSiteStage(siteOrId, { hemiOnly = false } = {}) {
   const site = typeof siteOrId === "string" ? siteById(siteOrId) : siteOrId;
   if (!site) return "mapeando";
-  const hasCollections = (state.collections || []).some(c => (!hemiOnly || ehHemiptera(c)) && siteDe(c)?.s.id === site.id);
+  const hasCollections = getSampledSiteIds(hemiOnly).has(site.id);
   if (hasCollections || siteVisitadoPorViagem(site)) return "amostrada";
   if (proximaViagem(site.id)) return "agendada";
 
@@ -571,74 +888,107 @@ export function effectiveSiteStage(siteOrId, { hemiOnly = false } = {}) {
 /* ================= helpers relacionais de culturas, cofilogenia e empréstimos (Fase 2) ================= */
 
 export function collectionById(collId) {
-  if (!collId) return null;
-  return (state.collections || []).find(c => c && c.id === collId) || null;
+  return lookupItemById("collections", collId);
+}
+
+let culturesByCollCache = { arr: null, len: -1, rev: -1, map: new Map() };
+
+function getCulturesByCollMap() {
+  const arr = state.cultures || [];
+  if (culturesByCollCache.arr !== arr || culturesByCollCache.len !== arr.length || culturesByCollCache.rev !== stateRevision) {
+    const map = new Map();
+    for (let i = 0; i < arr.length; i++) {
+      const c = arr[i];
+      if (!c || !c.collectionId) continue;
+      let bucket = map.get(c.collectionId);
+      if (!bucket) { bucket = []; map.set(c.collectionId, bucket); }
+      bucket.push(c);
+    }
+    culturesByCollCache = { arr, len: arr.length, rev: stateRevision, map };
+  }
+  return culturesByCollCache.map;
 }
 
 export function culturesForCollection(collOrId) {
   const collId = typeof collOrId === "string" ? collOrId : collOrId?.id;
   if (!collId) return [];
-  return (state.cultures || []).filter(c => c && c.collectionId === collId);
+  const list = getCulturesByCollMap().get(collId);
+  return list ? list.slice() : [];
 }
 
 export function cophylogenyStats(onlyHemiptera = true) {
-  const C = onlyHemiptera
-    ? (state.collections || []).filter(c => c && ehHemiptera(c))
-    : (state.collections || []).filter(Boolean);
+  const allColls = state.collections || [];
+  const C = [];
+  let fungusDna = 0;
+  let fungusGenome = 0;
+  let hostDna = 0;
+  let hostGenome = 0;
+  let pairedReady = 0;
+  let publicSeqs = 0;
+  let depositedVouchers = 0;
 
-  const scopedCultures = (state.cultures || []).filter(cu => {
-    if (!cu) return false;
-    if (!onlyHemiptera) return true;
-    if (cu.collectionId) {
-      const parent = collectionById(cu.collectionId);
-      if (parent) return ehHemiptera(parent);
+  for (let i = 0; i < allColls.length; i++) {
+    const c = allColls[i];
+    if (!c) continue;
+    if (onlyHemiptera && !ehHemiptera(c)) continue;
+    C.push(c);
+    if (c.dna === "extraído") fungusDna++;
+    if (isFungusGenomeReady(c)) fungusGenome++;
+    if (c.hostDna === "extraído") hostDna++;
+    if (isHostGenomeReady(c)) hostGenome++;
+    if (isCophylogenyReady(c)) pairedReady++;
+    if (
+      Boolean(String(c.genbank || "").trim())
+      || Boolean(String(c.hostGenbank || "").trim())
+      || String(c.genome || "").trim() === "GenBank"
+    ) {
+      publicSeqs++;
     }
-    if (cu.hostGroup) return ehHemiptera(cu);
-    return !cu.collectionId;
-  });
+    if (Boolean(String(c.voucher || "").trim())) depositedVouchers++;
+  }
 
-  const fungusDna = C.filter(c => c.dna === "extraído").length;
-  const fungusGenome = C.filter(isFungusGenomeReady).length;
-  const hostDna = C.filter(c => c.hostDna === "extraído").length;
-  const hostGenome = C.filter(isHostGenomeReady).length;
-  const pairedReady = C.filter(isCophylogenyReady).length;
-
-  const validatedCultures = scopedCultures.filter(
-    cu => cu.matchesSource === "confirmado" || cu.validation === "confirmado",
-  ).length;
-
+  let validatedCultures = 0;
   const inpaCodes = new Set();
   const collWithDepositedCult = new Set();
   let inpaFungos = 0;
-  scopedCultures.forEach(cu => {
+  const cults = state.cultures || [];
+  for (let i = 0; i < cults.length; i++) {
+    const cu = cults[i];
+    if (!cu) continue;
+    if (onlyHemiptera) {
+      let inScope = !cu.collectionId;
+      if (cu.collectionId) {
+        const parent = collectionById(cu.collectionId);
+        if (parent) inScope = ehHemiptera(parent);
+        else if (cu.hostGroup) inScope = ehHemiptera(cu);
+      } else if (cu.hostGroup) {
+        inScope = ehHemiptera(cu);
+      }
+      if (!inScope) continue;
+    }
+    if (cu.matchesSource === "confirmado" || cu.validation === "confirmado") validatedCultures++;
     const code = String(cu.inpaFungosCode || "").trim();
     if (code || cu.phase === "Depositada") {
       if (code) {
         const norm = normTxt(code);
-        if (inpaCodes.has(norm)) return;
+        if (inpaCodes.has(norm)) continue;
         inpaCodes.add(norm);
       }
       inpaFungos++;
       if (cu.collectionId) collWithDepositedCult.add(cu.collectionId);
     }
-  });
-  C.forEach(c => {
+  }
+
+  for (let i = 0; i < C.length; i++) {
+    const c = C[i];
     const code = String(c.cultureCode || "").trim();
-    if (!code) return;
+    if (!code) continue;
     const norm = normTxt(code);
-    if (inpaCodes.has(norm)) return;
-    if (collWithDepositedCult.has(c.id)) return;
+    if (inpaCodes.has(norm)) continue;
+    if (collWithDepositedCult.has(c.id)) continue;
     inpaCodes.add(norm);
     inpaFungos++;
-  });
-
-  const publicSeqs = C.filter(
-    c => Boolean(String(c.genbank || "").trim())
-      || Boolean(String(c.hostGenbank || "").trim())
-      || String(c.genome || "").trim() === "GenBank",
-  ).length;
-
-  const depositedVouchers = C.filter(c => Boolean(String(c.voucher || "").trim())).length;
+  }
 
   return {
     total: C.length,

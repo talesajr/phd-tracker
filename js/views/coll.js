@@ -51,11 +51,13 @@ import {
   collectionById,
   culturesForCollection,
   dueHerbariumLoans,
+  getStateRevision,
   lsGet,
   lsSet,
   preencherGrupoAprendido,
   save,
   siteById,
+  siteByName,
   sitesDaViagem,
   state,
 } from "../state.js";
@@ -85,24 +87,49 @@ let collView = lsGet(PREF_COLL_VIEW) === "planilha" ? "planilha" : "lista";
 let collFiltro = null; // { id, rotulo, scope?, fn? } da verificação aplicada à lista/planilha
 const collSort = { mine: { key: "date", dir: "desc" }, ext: { key: "collection", dir: "asc" } };
 
+const COLLATOR_NAT = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+const COLLATOR_TXT = new Intl.Collator("pt-BR", { sensitivity: "base" });
+const HOST_FLAT_SET = new Set(HOST_FLAT);
+const SEARCH_CACHE = new WeakMap(); // rec -> { u, txt }
+
 let listaDups = new Set();
-let gridRows = [];          // linhas desenhadas (até o limite), na ordem da tela
+let renderCultCountMap = new Map(); // collId -> count (populado uma vez por renderColl)
+let gridRows = [];          // linhas filtradas/ordenadas exibidas na tela
 let gridFiltered = [];      // todas as linhas que passam pela busca
 const gridSel = new Set();  // ids selecionados
 let gridAncora = null;      // índice do último clique, para Shift+clique
 const gridNovos = new Set();// criados nesta sessão: continuam visíveis mesmo fora da busca
 let gridFoco = null;        // { id, key } para devolver o cursor depois de redesenhar
 let gridGrupo = lsGet(PREF_GRID_GRUPO) || "coleta";
+let searchDebounceTimer = null;
+const SEARCH_DEBOUNCE_MS = 140;
 
 const LARG_1A_COL = 98; // coluna fixa com caixinha, número e ↗
+const GRID_ROW_H = 32;
+const GRID_OVERSCAN = 2;
+const LISTA_VIRT_THRESHOLD = 80;
+const LISTA_ROW_H = 56;
+const LISTA_OVERSCAN = 6;
 
 /* Celular/tablet: é o aparelho de campo. Lá o formulário mostra o essencial e o GPS
  * já começa a capturar sozinho; o resto se completa depois, no notebook. */
 const modoCampo = () => matchMedia("(max-width: 700px)").matches || matchMedia("(pointer: coarse)").matches;
 
 const gridLista = () => (collSub === "ext" ? "samples" : "collections");
-const gridRec = id => state[gridLista()].find(x => x.id === id);
-const gridSelecionados = () => gridFiltered.filter(r => gridSel.has(r.id));
+const gridRec = id => {
+  if (!id) return null;
+  if (collSub === "mine") return collectionById(id);
+  return state.samples.find(x => x && x.id === id) || null;
+};
+const gridSelecionados = () => (gridSel.size ? gridFiltered.filter(r => gridSel.has(r.id)) : []);
+const countGridSelecionados = () => {
+  if (!gridSel.size) return 0;
+  let n = 0;
+  for (let i = 0; i < gridFiltered.length; i++) {
+    if (gridSel.has(gridFiltered[i].id)) n++;
+  }
+  return n;
+};
 
 const YES_SET = new Set(["sim", "s", "yes", "y", "true", "1", "x", "ok", "verdadeiro"]);
 
@@ -112,13 +139,57 @@ function normGridCell(col, valor) {
     if (!v) return "";
     return YES_SET.has(normTxt(v)) ? "sim" : "";
   }
-  return normCell(col, valor, state.sites.map(x => x.name));
+  return normCell(col, valor, col.norm === "site" ? state.sites.map(x => x.name) : undefined);
+}
+
+let dupCache = { arr: null, len: -1, rev: -1, counts: new Map(), dups: new Set() };
+
+function ensureDupCache() {
+  const arr = state.collections || [];
+  const rev = getStateRevision();
+  if (dupCache.arr === arr && dupCache.len === arr.length && dupCache.rev === rev) {
+    return dupCache;
+  }
+  const counts = new Map();
+  const dups = new Set();
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i];
+    if (!c) continue;
+    const k = normTxt(c.code);
+    if (!k) continue;
+    const next = (counts.get(k) || 0) + 1;
+    counts.set(k, next);
+    if (next === 2) dups.add(k);
+  }
+  dupCache = { arr, len: arr.length, rev, counts, dups };
+  return dupCache;
 }
 
 function codigosDuplicados() {
-  const cont = new Map();
-  state.collections.forEach(c => { const k = normTxt(c.code); if (k) cont.set(k, (cont.get(k) || 0) + 1); });
-  return new Set([...cont].filter(([, n]) => n > 1).map(([k]) => k));
+  return ensureDupCache().dups;
+}
+
+function updateCodeDupCache(oldCode, newCode) {
+  const cache = ensureDupCache();
+  const oldK = normTxt(oldCode);
+  const newK = normTxt(newCode);
+  if (oldK === newK) return { oldK, newK };
+  if (oldK) {
+    const n = (cache.counts.get(oldK) || 0) - 1;
+    if (n <= 0) { cache.counts.delete(oldK); cache.dups.delete(oldK); }
+    else {
+      cache.counts.set(oldK, n);
+      if (n < 2) cache.dups.delete(oldK);
+    }
+  }
+  if (newK) {
+    const n = (cache.counts.get(newK) || 0) + 1;
+    cache.counts.set(newK, n);
+    if (n >= 2) cache.dups.add(newK);
+  }
+  cache.rev = getStateRevision();
+  listaDups = cache.dups;
+  return { oldK, newK };
 }
 
 function syncSiteId(dados) {
@@ -127,7 +198,7 @@ function syncSiteId(dados) {
   if (!nome) {
     dados.siteId = "";
   } else {
-    const match = state.sites.find(s => normTxt(s.name) === normTxt(nome));
+    const match = siteByName(nome);
     if (match) dados.siteId = match.id;
   }
   return dados;
@@ -346,14 +417,24 @@ function makeModalAction(editId = null) {
   };
 }
 
-function collMatches(obj, q) {
-  const nq = normBusca(q).trim();
+function getSearchText(obj) {
+  const u = obj._u || 0;
+  const cached = SEARCH_CACHE.get(obj);
+  if (cached && cached.u === u) return cached.txt;
+  let hay = "";
+  for (const k in obj) {
+    if (k === "id" || k === "_u" || k === "siteId" || k === "tripId") continue;
+    const v = obj[k];
+    if (v !== undefined && v !== null && v !== "") hay += v + " ";
+  }
+  const txt = normBusca(hay);
+  SEARCH_CACHE.set(obj, { u, txt });
+  return txt;
+}
+
+function collMatches(obj, nq) {
   if (!nq) return true;
-  const hay = Object.entries(obj)
-    .filter(([k]) => k !== "id" && k !== "_u" && k !== "siteId" && k !== "tripId")
-    .map(([, v]) => v)
-    .join(" ");
-  return normBusca(hay).includes(nq);
+  return getSearchText(obj).includes(nq);
 }
 
 function renderCophyloCell(rec) {
@@ -418,15 +499,15 @@ const COLL_COLS = {
     { key: "voucher", label: "Voucher / barcode", type: "nat", cell: c => `${esc(c.voucher || "—")}${c.barcode ? `<div class="coords">${esc(c.barcode)}</div>` : ""}` },
     {
       key: "_lab", label: "Lab / Cult.", type: "txt",
-      sortVal: c => (isCophylogenyReady(c) ? "2" : culturesForCollection(c.id).length ? "1" : ""),
+      sortVal: c => (isCophylogenyReady(c) ? "2" : (renderCultCountMap.get(c.id) || 0) ? "1" : ""),
       cell: c => {
-        const cults = culturesForCollection(c.id);
+        const nCult = renderCultCountMap.get(c.id) || 0;
         const bits = [];
         if (isCophylogenyReady(c)) {
           bits.push(`<span class="badge b-good cophylo-badge" title="Fungo montado + hospedeiro sequenciado/montado (Obj. 5)"><i></i>Par cofilogenia ✓</span>`);
         }
-        if (cults.length > 0) {
-          bits.push(`<button type="button" class="tag-chip link-chip" data-isolate="${esc(c.id)}" title="${cults.length} cultura(s) vinculada(s) — clique para novo isolamento">🧫 ${cults.length} · + Isolar</button>`);
+        if (nCult > 0) {
+          bits.push(`<button type="button" class="tag-chip link-chip" data-isolate="${esc(c.id)}" title="${nCult} cultura(s) vinculada(s) — clique para novo isolamento">🧫 ${nCult} · + Isolar</button>`);
         } else {
           bits.push(`<button type="button" class="link-btn" data-isolate="${esc(c.id)}" title="Iniciar isolamento de cultura na BOD 25 °C" style="font-size:12px;">+ Isolar cultura</button>`);
         }
@@ -547,27 +628,38 @@ function gridColsVisiveis() {
 }
 
 function sortColl(rows, cols, sort) {
+  if (rows.length <= 1) return rows.slice();
   const col = cols.find(c => c.key === sort.key) || cols[0];
-  const val = r => String((col.sortVal ? col.sortVal(r) : r[col.key]) ?? "").trim();
   const fator = sort.dir === "desc" ? -1 : 1;
-  return [...rows].sort((x, y) => {
-    const a = val(x), b = val(y);
+  const sortFn = col.sortVal;
+  const key = col.key;
+  const keyed = rows.map(r => ({
+    r,
+    v: String((sortFn ? sortFn(r) : r[key]) ?? "").trim(),
+    tie: String(r.code || r.collection || ""),
+  }));
+  const isNat = col.type === "nat";
+  const isDate = col.type === "date";
+  keyed.sort((x, y) => {
+    const a = x.v, b = y.v;
     if (!a || !b) return a === b ? 0 : (a ? -1 : 1); // vazios sempre no fim, nos dois sentidos
-    const base = col.type === "nat"
-      ? a.localeCompare(b, "pt-BR", { numeric: true, sensitivity: "base" })
-      : col.type === "date" ? a.localeCompare(b)
-      : a.localeCompare(b, "pt-BR", { sensitivity: "base" });
-    return base * fator || String(x.code || x.collection || "").localeCompare(String(y.code || y.collection || ""), "pt-BR", { numeric: true });
+    let base;
+    if (isDate) base = a < b ? -1 : (a > b ? 1 : 0);
+    else if (isNat) base = COLLATOR_NAT.compare(a, b);
+    else base = COLLATOR_TXT.compare(a, b);
+    return base * fator || COLLATOR_NAT.compare(x.tie, y.tie);
   });
+  return keyed.map(k => k.r);
 }
 
-function collHeader(cols, sort, { todos = false, totalRows = 0 } = {}) {
-  return `<tr><th class="col-sel" title="Selecionar todas as linhas visíveis (${totalRows})">`
+function collHeader(cols, sort, { todos = false, totalRows = 0, sticky = false } = {}) {
+  const st = sticky ? ' style="position:sticky; top:0; z-index:2; background:var(--surface-1);"' : "";
+  return `<tr><th class="col-sel"${st} title="Selecionar todas as linhas visíveis (${totalRows})">`
     + `<input type="checkbox" class="lsel-todas" ${todos ? "checked" : ""} aria-label="Selecionar todas as linhas visíveis"></th>`
     + cols.map(c => {
       const atual = c.key === sort.key;
       const seta = atual ? (sort.dir === "asc" ? "▲" : "▼") : "▾";
-      return `<th class="sortable ${atual ? "sorted" : ""} ${c.cls === "num" ? "num" : ""}" data-sort="${c.key}"
+      return `<th class="sortable ${atual ? "sorted" : ""} ${c.cls === "num" ? "num" : ""}" data-sort="${c.key}"${st}
         aria-sort="${atual ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}"
         title="Ordenar por ${esc(c.label)}">${esc(c.label)}<span class="arrow">${seta}</span></th>`;
     }).join("") + "</tr>";
@@ -607,9 +699,9 @@ const VERIFICACOES = [
     fn: c => (numOk(c.lat) || numOk(c.lon) || String(c.lat || c.lon || "").trim())
       && (!numOk(c.lat) || !numOk(c.lon) || +c.lat < -19 || +c.lat > 6 || +c.lon < -80 || +c.lon > -43),
   },
-  { id: "datafut", scope: "mine", nivel: "erro", rotulo: "Data no futuro", fn: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date || "") && c.date > hojeLocal() },
+  { id: "datafut", scope: "mine", nivel: "erro", rotulo: "Data no futuro", fn: (c, _d, hoje) => /^\d{4}-\d{2}-\d{2}$/.test(c.date || "") && c.date > (hoje || hojeLocal()) },
   { id: "datainv", scope: "mine", nivel: "erro", rotulo: "Data em formato não reconhecido", fn: c => String(c.date || "").trim() && !/^\d{4}-\d{2}-\d{2}$/.test(c.date) },
-  { id: "grupofora", scope: "mine", nivel: "aviso", rotulo: "Grupo do hospedeiro fora da lista (veio de planilha)", fn: c => c.hostGroup && !HOST_FLAT.includes(c.hostGroup) },
+  { id: "grupofora", scope: "mine", nivel: "aviso", rotulo: "Grupo do hospedeiro fora da lista (veio de planilha)", fn: c => c.hostGroup && !HOST_FLAT_SET.has(c.hostGroup) },
   { id: "semgrupo", scope: "mine", nivel: "aviso", rotulo: "Hospedeiro sem grupo", fn: c => String(c.host || "").trim() && !String(c.hostGroup || "").trim() },
   { id: "idsemhost", scope: "mine", nivel: "aviso", rotulo: "Com identificação, mas sem hospedeiro", fn: c => String(c.currentId || "").trim() && !String(c.host || "").trim() },
   { id: "semdata", scope: "mine", nivel: "aviso", rotulo: "Sem data de coleta", fn: c => !String(c.date || "").trim() },
@@ -646,6 +738,8 @@ const VERIFICACOES = [
   },
 ];
 
+const ERROR_VERIFICACOES = VERIFICACOES.filter(v => v.nivel === "erro" || v.nivelFn);
+
 function filtroQualidade() {
   if (!collFiltro) return null;
   const expectedSub = collFiltro.scope || "mine";
@@ -655,23 +749,47 @@ function filtroQualidade() {
   if (!v) return null;
   if (v.filterFn) return v.filterFn();
   const d = codigosDuplicados();
-  return c => v.fn(c, d);
+  const hoje = hojeLocal();
+  return c => v.fn(c, d, hoje);
 }
 
 function levantarProblemas() {
   const d = codigosDuplicados();
+  const hoje = hojeLocal();
   return VERIFICACOES.map(v => ({
     ...v,
     nivel: v.nivelFn ? v.nivelFn() : v.nivel,
-    n: v.countFn ? v.countFn() : state.collections.filter(c => v.fn(c, d)).length,
+    n: v.countFn ? v.countFn() : state.collections.filter(c => v.fn(c, d, hoje)).length,
   })).filter(v => v.n);
 }
 
-function atualizarBotaoQualidade() {
+let qualBtnCache = { rev: -1, collsLen: -1, samplesLen: -1, erros: -1 };
+
+function atualizarBotaoQualidade(force = false) {
   const b = $("#btn-qual");
   if (!b) return;
-  const p = levantarProblemas();
-  const erros = p.filter(x => x.nivel === "erro").reduce((s, x) => s + x.n, 0);
+  const rev = getStateRevision();
+  const colls = state.collections || [];
+  const samples = state.samples || [];
+  let erros = qualBtnCache.erros;
+  if (force || qualBtnCache.rev !== rev || qualBtnCache.collsLen !== colls.length || qualBtnCache.samplesLen !== samples.length) {
+    const d = codigosDuplicados();
+    const hoje = hojeLocal();
+    erros = 0;
+    for (let i = 0; i < ERROR_VERIFICACOES.length; i++) {
+      const v = ERROR_VERIFICACOES[i];
+      const nivel = v.nivelFn ? v.nivelFn() : v.nivel;
+      if (nivel !== "erro") continue;
+      if (v.countFn) {
+        erros += v.countFn();
+      } else {
+        for (let j = 0; j < colls.length; j++) {
+          if (colls[j] && v.fn(colls[j], d, hoje)) erros++;
+        }
+      }
+    }
+    qualBtnCache = { rev, collsLen: colls.length, samplesLen: samples.length, erros };
+  }
   b.textContent = erros ? `⚠ Qualidade · ${erros}` : "Qualidade";
   b.title = erros ? `${erros} ${erros === 1 ? "problema provável" : "problemas prováveis"} nos dados` : "Verificar a qualidade dos dados";
 }
@@ -774,6 +892,7 @@ export function pushUndo(label, lista, entries) {
 export function undo() {
   const op = undoStack.pop();
   if (!op) return;
+  deactivateGridEditor({ commit: false });
   const arr = state[op.lista];
   // exclusões guardam os índices em ordem decrescente; ao inverter, reinsere do menor para o maior
   [...op.entries].reverse().forEach(({ id, before, index }) => {
@@ -783,6 +902,7 @@ export function undo() {
     if (i >= 0) {
       Object.keys(arr[i]).forEach(k => { if (k !== "id" && k !== "_u") delete arr[i][k]; });
       Object.assign(arr[i], dados);
+      SEARCH_CACHE.delete(arr[i]);
     } else {
       arr.splice(Math.min(index ?? arr.length, arr.length), 0, dados);
     }
@@ -799,13 +919,14 @@ function collFiltradas({ incluirNovos = false } = {}) {
   if (collSub === "cult") return [];
   const mine = collSub === "mine";
   const base = mine ? state.collections : state.samples;
-  const q = collQuery.trim();
+  const nq = normBusca(collQuery).trim();
   const fq = filtroQualidade();
+  const includeNew = incluirNovos && collView === "planilha" && gridNovos.size > 0;
   return base.filter(r => {
-    if (incluirNovos && collView === "planilha" && gridNovos.has(r.id)) return true;
+    if (includeNew && gridNovos.has(r.id)) return true;
     if (collSoHemiptera && !ehHemiptera(r)) return false;
     if (fq && !fq(r)) return false;
-    return collMatches(r, q);
+    return collMatches(r, nq);
   });
 }
 
@@ -820,88 +941,466 @@ function matAlvos() {
 
 function matAlvosRotulo(fem = false, n = 2) {
   const pl = n !== 1;
-  if (gridSel.size && gridSelecionados().length) return fem ? (pl ? " selecionadas" : " selecionada") : (pl ? " selecionados" : " selecionado");
+  if (gridSel.size && countGridSelecionados() > 0) return fem ? (pl ? " selecionadas" : " selecionada") : (pl ? " selecionados" : " selecionado");
   if (collQuery.trim() || filtroQualidade() || collSoHemiptera) return fem ? (pl ? " filtradas" : " filtrada") : (pl ? " filtrados" : " filtrado");
   return "";
 }
 
-/* ================= renderização ================= */
+/* ================= datalists sob demanda (evita clonar milhares de <option>) ================= */
 
-function renderGrid(rows, cols, sort, cap) {
-  const wrapAntigo = $("#coll-grid .grid-wrap");
-  const rolagem = wrapAntigo ? { top: wrapAntigo.scrollTop, left: wrapAntigo.scrollLeft } : null;
-  const ativo = document.activeElement;
-  if (!gridFoco && ativo && ativo.closest && ativo.closest("#coll-grid") && ativo.dataset.key) {
-    gridFoco = { id: ativo.closest("tr").dataset.id, key: ativo.dataset.key };
+const GRID_DATALIST_SOURCES = {
+  "dl-grupo": () => HOST_FLAT,
+  "dl-tipo": () => COLL_TYPES,
+  "dl-simnao": () => ["sim", "nao"],
+  "dl-sim": () => ["sim"],
+  "dl-sites": () => state.sites.map(x => x.name),
+  "dl-survey": () => SURVEY_MODES,
+  "dl-morph": () => MORPH_STAGES,
+  "dl-cultura": () => LAB_CULTURA,
+  "dl-dna": () => LAB_DNA,
+  "dl-locus": () => LAB_LOCUS,
+  "dl-genoma": () => LAB_GENOMA,
+  "dl-host-dna": () => HOST_DNA_STATUS,
+  "dl-host-seq": () => HOST_SEQ_STATUS,
+  "dl-type-status": () => TYPE_STATUSES,
+  "dl-museomics": () => MUSEOMICS_STATUS,
+};
+
+let dlSitesRev = -1;
+
+function ensureGridDatalist(listId) {
+  if (!listId || typeof document === "undefined") return;
+  const getter = GRID_DATALIST_SOURCES[listId];
+  if (!getter) return;
+  let holder = $("#coll-grid-dls");
+  if (!holder) {
+    holder = document.createElement("div");
+    holder.id = "coll-grid-dls";
+    holder.hidden = true;
+    ($("#view-coll") || document.body).appendChild(holder);
+  }
+  let dl = document.getElementById(listId);
+  const needsRefresh = !dl || (listId === "dl-sites" && dlSitesRev !== getStateRevision());
+  if (!needsRefresh) return;
+  if (!dl) {
+    dl = document.createElement("datalist");
+    dl.id = listId;
+    holder.appendChild(dl);
+  }
+  dl.innerHTML = getter().map(v => `<option value="${esc(v)}"></option>`).join("");
+  if (listId === "dl-sites") dlSitesRev = getStateRevision();
+}
+
+/* ================= planilha virtualizada + editor de célula sob demanda ================= */
+
+let gridColsActive = [];
+let gridVirtStart = 0;
+let gridVirtEnd = 0;
+let gridScrollRaf = 0;
+let gridDups = new Set();
+let gridActiveEditor = null; // { td, input, col, r, c, key, isNew, origVal }
+let qualUpdateTimer = null;
+
+let listaColsActive = [];
+let listaVirtActive = false;
+let listaVirtStart = 0;
+let listaVirtEnd = 0;
+let listaScrollRaf = 0;
+let listaScrollBoundWrap = null;
+
+function ensureCollPerfStyles() {
+  if (typeof document === "undefined" || document.getElementById("coll-perf-style")) return;
+  const st = document.createElement("style");
+  st.id = "coll-perf-style";
+  st.textContent =
+    `table.grid{table-layout:fixed;}`
+    + `table.grid th{overflow:hidden;text-overflow:ellipsis;}`
+    + `table.grid td.rownum{height:${GRID_ROW_H}px;}`
+    + `table.grid td.gcell{padding:6px 8px;height:${GRID_ROW_H}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;cursor:text;}`
+    + `table.grid td.gcell[data-editing="1"]{padding:0;overflow:visible;}`
+    + `table.grid td.gcell[data-editing="1"] input{height:${GRID_ROW_H - 1}px;}`
+    + `table.grid td.gcell.dup{box-shadow:inset 0 0 0 2px var(--warning);}`
+    + `table.grid td.gcell.gcell-ph{color:var(--muted);font-style:italic;}`
+    + `table.grid td.gcell-ro{padding:4px 8px;height:${GRID_ROW_H}px;vertical-align:middle;white-space:nowrap;overflow:hidden;}`
+    + `table.grid tr.gvirt-sp td,table.tbl tr.lvirt-sp td{padding:0;border:0;background:transparent!important;}`
+    + `table.tbl.lvirt thead th{position:sticky;top:0;z-index:2;background:var(--surface-1);}`;
+  document.head?.appendChild(st);
+}
+
+function clearSearchDebounce() {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+function teardownGridRuntime() {
+  if (gridScrollRaf) { cancelAnimationFrame(gridScrollRaf); gridScrollRaf = 0; }
+  gridActiveEditor = null;
+  gridVirtStart = 0;
+  gridVirtEnd = 0;
+}
+
+function teardownListaRuntime() {
+  if (listaScrollRaf) { cancelAnimationFrame(listaScrollRaf); listaScrollRaf = 0; }
+  listaVirtActive = false;
+  listaVirtStart = 0;
+  listaVirtEnd = 0;
+  const tbl = $("#coll-table");
+  if (tbl) tbl.classList.remove("lvirt");
+  const wrap = tbl?.closest(".tblwrap");
+  if (wrap) {
+    wrap.style.maxHeight = "";
+    wrap.style.overflowY = "";
+  }
+}
+
+function gridCellValue(rec, col) {
+  if (!rec) return "";
+  if (col.key === "site" && !rec.site && rec.siteId) {
+    return siteById(rec.siteId)?.name || "";
+  }
+  return rec[col.key] ?? "";
+}
+
+function renderGridCellHtml(rec, c, i, j, novo, dups) {
+  if (c.readonly) {
+    const html = novo ? "" : (c.key === "_cophylo" ? renderCophyloCell(rec) : "");
+    return `<td class="gcell-ro" data-readonly-key="${c.key}">${html}</td>`;
+  }
+  const dup = !novo && c.key === "code" && dups.has(normTxt(rec.code));
+  const val = novo ? "" : gridCellValue(rec, c);
+  const ph = novo && j === 0;
+  const cls = `gcell${c.stick ? " stick" : ""}${dup ? " dup" : ""}${ph ? " gcell-ph" : ""}`;
+  return `<td class="${cls}" tabindex="0" data-r="${i}" data-c="${j}" data-key="${c.key}"${novo ? ' data-new="1"' : ""}`
+    + `${c.stick ? ` style="left:${LARG_1A_COL}px"` : ""}`
+    + `${dup ? ' title="Código repetido — renumere um dos registros"' : ""}>${ph ? "+ nova linha" : esc(val)}</td>`;
+}
+
+function renderGridRowHtml(rec, i, cols, dups) {
+  const sel = gridSel.has(rec.id);
+  let cells = "";
+  for (let j = 0; j < cols.length; j++) {
+    cells += renderGridCellHtml(rec, cols[j], i, j, false, dups);
+  }
+  return `<tr data-id="${rec.id}" data-r="${i}" class="${sel ? "sel" : ""}">`
+    + `<td class="rownum stick">`
+    + `<input type="checkbox" class="gsel" data-i="${i}" ${sel ? "checked" : ""} aria-label="Selecionar linha ${i + 1}">`
+    + `<span>${i + 1}</span>`
+    + `<button type="button" class="gabrir" title="Abrir o registro completo (GPS, fotos…)" aria-label="Abrir registro">↗</button>`
+    + `</td>${cells}</tr>`;
+}
+
+function renderGridNewRowHtml(cols) {
+  const rowIdx = gridRows.length;
+  let cells = "";
+  for (let j = 0; j < cols.length; j++) {
+    cells += renderGridCellHtml({}, cols[j], rowIdx, j, true, gridDups);
+  }
+  return `<tr class="novo" data-id="" data-r="${rowIdx}">`
+    + `<td class="rownum stick"><span>+</span></td>`
+    + `${cells}</tr>`;
+}
+
+function estimatedViewportH(wrap) {
+  const ch = wrap ? wrap.clientHeight : 0;
+  if (ch > 120) return ch;
+  const winH = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 900;
+  return Math.max(480, Math.round(winH * 0.72));
+}
+
+function calcGridWindow(wrap, overrideScrollTop = null) {
+  const total = gridRows.length;
+  if (!total) return [0, 0];
+  const scrollTop = overrideScrollTop !== null ? overrideScrollTop : (wrap ? wrap.scrollTop : 0);
+  const viewH = estimatedViewportH(wrap);
+  const rawStart = Math.max(0, Math.floor(scrollTop / GRID_ROW_H) - GRID_OVERSCAN);
+  // Com espaçador superior (1 <tr>), começar num índice ímpar preserva a paridade nth-child(even) sem piscar zebra
+  const start = rawStart > 0 ? Math.min(total - 1, rawStart | 1) : 0;
+  const visible = Math.ceil(viewH / GRID_ROW_H) + GRID_OVERSCAN * 2 + 1;
+  const end = Math.min(total, start + visible);
+  return [start, end];
+}
+
+function renderGridWindow(force = false, overrideScrollTop = null) {
+  const wrap = $("#coll-grid .grid-wrap");
+  const tbody = $("#coll-grid tbody");
+  if (!wrap || !tbody) return;
+  const [start, end] = calcGridWindow(wrap, overrideScrollTop);
+  if (!force && start === gridVirtStart && end === gridVirtEnd) return;
+  if (gridActiveEditor) deactivateGridEditor({ commit: true });
+
+  gridVirtStart = start;
+  gridVirtEnd = end;
+  const cols = gridColsActive;
+  const colSpan = cols.length + 1;
+  const parts = [];
+  if (start > 0) {
+    parts.push(`<tr class="gvirt-sp" aria-hidden="true"><td colspan="${colSpan}" style="height:${start * GRID_ROW_H}px"></td></tr>`);
+  }
+  for (let i = start; i < end; i++) {
+    parts.push(renderGridRowHtml(gridRows[i], i, cols, gridDups));
+  }
+  const rem = gridRows.length - end;
+  if (rem > 0) {
+    parts.push(`<tr class="gvirt-sp" aria-hidden="true"><td colspan="${colSpan}" style="height:${rem * GRID_ROW_H}px"></td></tr>`);
+  }
+  parts.push(renderGridNewRowHtml(cols));
+  tbody.innerHTML = parts.join("");
+}
+
+function deactivateGridEditor({ commit = true, revert = false } = {}) {
+  const ed = gridActiveEditor;
+  if (!ed) return;
+  gridActiveEditor = null;
+  if (commit && !revert) {
+    gridCommit(ed.input);
+  }
+  if (!ed.td || !ed.td.isConnected) return;
+
+  const rec = ed.isNew ? null : gridRows[ed.r];
+  const displayVal = ed.isNew
+    ? ""
+    : (revert ? ed.origVal : String(gridCellValue(rec, ed.col) ?? ""));
+  const adjusted = !revert && ed.input.dataset.adjusted === "1";
+  const adjustedTitle = adjusted ? ed.input.title : "";
+
+  delete ed.td.dataset.editing;
+  ed.td.tabIndex = 0;
+
+  if (ed.isNew && ed.c === 0) {
+    ed.td.textContent = "+ nova linha";
+    ed.td.classList.add("gcell-ph");
+    ed.td.classList.remove("dup");
+    ed.td.title = "";
+  } else {
+    ed.td.textContent = displayVal;
+    ed.td.classList.remove("gcell-ph");
+    const dup = !ed.isNew && ed.col.key === "code" && gridDups.has(normTxt(displayVal));
+    ed.td.classList.toggle("dup", dup);
+    ed.td.title = dup ? "Código repetido — renumere um dos registros" : adjustedTitle;
   }
 
+  if (adjusted) {
+    ed.td.style.animation = "none";
+    requestAnimationFrame(() => {
+      if (ed.td.isConnected) ed.td.style.animation = "ajuste 1.3s ease-out";
+    });
+  }
+}
+
+function activateGridCell(td, { select = false } = {}) {
+  if (!td || !td.matches("td.gcell")) return null;
+  if (gridActiveEditor && gridActiveEditor.td === td) {
+    gridActiveEditor.input.focus({ preventScroll: true });
+    if (select) gridActiveEditor.input.select();
+    return gridActiveEditor.input;
+  }
+  if (gridActiveEditor) deactivateGridEditor({ commit: true });
+  if (!td.isConnected) return null;
+
+  const r = Number(td.dataset.r);
+  const c = Number(td.dataset.c);
+  const key = td.dataset.key;
+  const isNew = td.dataset.new === "1";
+  const col = gridColsActive[c] || gridCols().find(x => x.key === key);
+  if (!col || col.readonly) return null;
+
+  const rec = isNew ? null : gridRows[r];
+  const rawVal = isNew ? "" : String(gridCellValue(rec, col) ?? "");
+  const dup = !isNew && col.key === "code" && gridDups.has(normTxt(rawVal));
+
+  if (col.list) ensureGridDatalist(col.list);
+
+  const input = document.createElement("input");
+  input.value = rawVal;
+  input.dataset.r = String(r);
+  input.dataset.c = String(c);
+  input.dataset.key = col.key;
+  if (isNew) input.dataset.new = "1";
+  if (col.list) input.setAttribute("list", col.list);
+  if (isNew && c === 0) input.placeholder = "+ nova linha";
+  if (dup) {
+    input.className = "dup";
+    input.title = "Código repetido — renumere um dos registros";
+  }
+  input.autocomplete = "off";
+  input.spellcheck = false;
+
+  td.dataset.editing = "1";
+  td.classList.remove("gcell-ph", "dup");
+  td.style.animation = "";
+  td.removeAttribute("tabindex");
+  td.textContent = "";
+  td.appendChild(input);
+
+  gridActiveEditor = { td, input, col, r, c, key: col.key, isNew, origVal: rawVal };
+  input.focus({ preventScroll: true });
+  if (select) input.select();
+  return input;
+}
+
+function focusGridCell(targetR, targetC, { select = true, scrollHoriz = false } = {}) {
+  const maxR = gridRows.length; // inclui linha em branco tr.novo
+  if (targetR < 0 || targetR > maxR) return null;
+  if (targetC < 0 || targetC >= gridColsActive.length) return null;
+
+  const wrap = $("#coll-grid .grid-wrap");
+  if (wrap) {
+    const rowTop = targetR * GRID_ROW_H;
+    const rowBot = rowTop + GRID_ROW_H;
+    const headerH = 34;
+    const viewH = estimatedViewportH(wrap);
+    if (rowTop < wrap.scrollTop) {
+      wrap.scrollTop = rowTop;
+    } else if (rowBot > wrap.scrollTop + viewH - headerH) {
+      wrap.scrollTop = Math.max(0, rowBot - viewH + headerH);
+    }
+    if (targetR < gridRows.length && (targetR < gridVirtStart || targetR >= gridVirtEnd)) {
+      renderGridWindow(true);
+    }
+  }
+  const td = $(`#coll-grid tbody td.gcell[data-r="${targetR}"][data-c="${targetC}"]`);
+  if (!td) return null;
+  if (scrollHoriz && typeof td.scrollIntoView === "function") {
+    td.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  return activateGridCell(td, { select });
+}
+
+function syncGridUndoBtn() {
+  const btn = $('#coll-grid [data-gacao="desfazer"]');
+  if (!btn) return;
+  const pode = undoStack.length > 0;
+  btn.disabled = !pode;
+  btn.title = pode ? "Desfazer: " + undoStack[undoStack.length - 1].label : "Nada para desfazer";
+}
+
+function syncGridSelectionUI() {
+  const grid = $("#coll-grid");
+  if (!grid) return;
+  const nSel = countGridSelecionados();
+  const todos = gridRows.length > 0 && nSel === gridRows.length;
+
+  const rows = grid.querySelectorAll("tbody tr[data-id]");
+  for (let i = 0; i < rows.length; i++) {
+    const tr = rows[i];
+    const id = tr.dataset.id;
+    if (!id) continue;
+    const sel = gridSel.has(id);
+    tr.classList.toggle("sel", sel);
+    const cb = tr.querySelector("input.gsel");
+    if (cb && cb.checked !== sel) cb.checked = sel;
+  }
+
+  const cbTodas = grid.querySelector(".gsel-todas");
+  if (cbTodas) {
+    cbTodas.checked = todos;
+    cbTodas.indeterminate = nSel > 0 && !todos;
+  }
+
+  const lbl = grid.querySelector(".gsel-count");
+  if (lbl) {
+    lbl.innerHTML = nSel
+      ? `<b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}`
+      : "Nenhuma linha selecionada";
+  }
+  const btnFill = grid.querySelector('[data-gacao="preencher"]');
+  if (btnFill) btnFill.disabled = !nSel;
+  const btnDel = grid.querySelector('[data-gacao="excluir"]');
+  if (btnDel) btnDel.disabled = !nSel;
+  const btnClr = grid.querySelector('[data-gacao="limpar"]');
+  if (btnClr) btnClr.hidden = !nSel;
+  const btnSug = grid.querySelector('[data-gacao="sugerir"]');
+  if (btnSug) {
+    btnSug.title = `${nSel ? "Nas linhas selecionadas" : "Em todas as linhas visíveis"} com hospedeiro e sem grupo`;
+  }
+}
+
+function syncGridDupCells(oldK, newK) {
+  const tbody = $("#coll-grid tbody");
+  if (!tbody) return;
+  const rows = tbody.querySelectorAll("tr[data-id]");
+  for (let i = 0; i < rows.length; i++) {
+    const tr = rows[i];
+    const id = tr.dataset.id;
+    if (!id) continue;
+    const rec = collectionById(id);
+    if (!rec) continue;
+    const k = normTxt(rec.code);
+    if (k !== oldK && k !== newK) continue;
+    const isDup = Boolean(k) && gridDups.has(k);
+    const td = tr.querySelector('td[data-key="code"]');
+    if (!td) continue;
+    if (td.dataset.editing === "1") {
+      const inp = td.querySelector("input");
+      if (inp) {
+        inp.classList.toggle("dup", isDup);
+        inp.title = isDup ? "Código repetido — renumere um dos registros" : "";
+      }
+    } else {
+      td.classList.toggle("dup", isDup);
+      td.title = isDup ? "Código repetido — renumere um dos registros" : "";
+    }
+  }
+}
+
+function renderGrid(rows, cols, sort) {
+  ensureCollPerfStyles();
+  const wrapAntigo = $("#coll-grid .grid-wrap");
+  const rolagem = wrapAntigo ? { top: wrapAntigo.scrollTop, left: wrapAntigo.scrollLeft } : null;
+  if (!gridFoco && gridActiveEditor && !gridActiveEditor.isNew) {
+    const curRec = gridRows[gridActiveEditor.r];
+    if (curRec) gridFoco = { id: curRec.id, key: gridActiveEditor.key };
+  }
+  teardownGridRuntime();
+
   gridFiltered = rows;
-  gridRows = rows.slice(0, cap);
-  const vivos = new Set(state[gridLista()].map(r => r.id));
-  gridSel.forEach(id => { if (!vivos.has(id)) gridSel.delete(id); });
-  const dups = collSub === "mine" ? codigosDuplicados() : new Set();
-  const nSel = gridSelecionados().length;
+  gridRows = rows;
+  gridColsActive = cols;
+  if (gridSel.size) {
+    const vivos = new Set(state[gridLista()].map(r => r.id));
+    gridSel.forEach(id => { if (!vivos.has(id)) gridSel.delete(id); });
+  }
+  gridDups = collSub === "mine" ? codigosDuplicados() : new Set();
+  const nSel = countGridSelecionados();
   const todos = rows.length > 0 && nSel === rows.length;
 
-  const dl = (id, itens) => `<datalist id="${id}">${itens.map(v => `<option value="${esc(v)}"></option>`).join("")}</datalist>`;
+  let totalW = LARG_1A_COL;
+  for (let i = 0; i < cols.length; i++) totalW += cols[i].w;
+
   const cabecalho = cols.map(c => {
     const atual = c.key === sort.key;
     const seta = atual ? (sort.dir === "asc" ? "▲" : "▼") : "▾";
-    const fixo = c.stick ? `class="stick ${atual ? "sorted" : ""}" style="min-width:${c.w}px; left:${LARG_1A_COL}px"` : `class="${atual ? "sorted" : ""}" style="min-width:${c.w}px"`;
+    const fixo = c.stick
+      ? `class="stick ${atual ? "sorted" : ""}" style="width:${c.w}px; left:${LARG_1A_COL}px"`
+      : `class="${atual ? "sorted" : ""}" style="width:${c.w}px"`;
     return `<th data-sort="${c.key}" ${fixo} title="Ordenar por ${esc(c.label)}">${esc(c.label)}<span class="arrow">${seta}</span></th>`;
   }).join("");
 
-  const celula = (rec, c, i, j, novo) => {
-    const estilo = c.stick ? `min-width:${c.w}px; left:${LARG_1A_COL}px` : `min-width:${c.w}px`;
-    if (c.readonly) {
-      const html = novo ? "" : (c.key === "_cophylo" ? renderCophyloCell(rec) : "");
-      return `<td data-readonly-key="${c.key}" style="${estilo}; padding:4px 8px; vertical-align:middle;">${html}</td>`;
-    }
-    const dup = c.key === "code" && dups.has(normTxt(rec.code));
-    const val = c.key === "site" && !rec.site && rec.siteId ? (siteById(rec.siteId)?.name || "") : (rec[c.key] ?? "");
-    return `<td class="${c.stick ? "stick" : ""}" style="${estilo}"><input value="${esc(val)}"
-      data-r="${i}" data-c="${j}" data-key="${c.key}" ${novo ? 'data-new="1"' : ""} ${c.list ? `list="${c.list}"` : ""}
-      ${dup ? 'class="dup" title="Código repetido — renumere um dos registros"' : ""}
-      ${novo && j === 0 ? 'placeholder="+ nova linha"' : ""} autocomplete="off" spellcheck="false"></td>`;
-  };
-  const corpo = gridRows.map((rec, i) => `<tr data-id="${rec.id}" class="${gridSel.has(rec.id) ? "sel" : ""}">
-      <td class="rownum stick" style="min-width:${LARG_1A_COL}px">
-        <input type="checkbox" class="gsel" data-i="${i}" ${gridSel.has(rec.id) ? "checked" : ""} aria-label="Selecionar linha ${i + 1}">
-        <span>${i + 1}</span>
-        <button type="button" class="gabrir" title="Abrir o registro completo (GPS, fotos…)" aria-label="Abrir registro">↗</button>
-      </td>${cols.map((c, j) => celula(rec, c, i, j, false)).join("")}</tr>`).join("")
-    + `<tr class="novo" data-id=""><td class="rownum stick" style="min-width:${LARG_1A_COL}px"><span>+</span></td>`
-    + cols.map((c, j) => celula({}, c, gridRows.length, j, true)).join("") + `</tr>`;
-
   const podeDesfazer = undoStack.length > 0;
   $("#coll-grid").innerHTML =
-    dl("dl-grupo", HOST_FLAT) + dl("dl-tipo", COLL_TYPES) + dl("dl-simnao", ["sim", "nao"]) + dl("dl-sim", ["sim"])
-    + dl("dl-sites", state.sites.map(x => x.name))
-    + dl("dl-survey", SURVEY_MODES) + dl("dl-morph", MORPH_STAGES)
-    + dl("dl-cultura", LAB_CULTURA) + dl("dl-dna", LAB_DNA) + dl("dl-locus", LAB_LOCUS) + dl("dl-genoma", LAB_GENOMA)
-    + dl("dl-host-dna", HOST_DNA_STATUS) + dl("dl-host-seq", HOST_SEQ_STATUS)
-    + dl("dl-type-status", TYPE_STATUSES) + dl("dl-museomics", MUSEOMICS_STATUS)
-    + (collSub === "mine" ? `<div class="grid-bar"><span class="gsel-n">Colunas:</span>
+    (collSub === "mine" ? `<div class="grid-bar"><span class="gsel-n">Colunas:</span>
         <div class="seg seg-sm" id="grid-grupos">
           ${[["coleta", "Coleta"], ["lab", "Laboratório"], ["etq", "Etiqueta"], ["todas", "Todas"]].map(([v, r]) =>
             `<button type="button" data-ggrupo="${v}" class="${gridGrupo === v ? "active" : ""}">${r}</button>`).join("")}
         </div></div>` : "")
     + `<div class="grid-bar">
-        <span class="gsel-n">${nSel ? `<b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}` : "Nenhuma linha selecionada"}</span>
+        <span class="gsel-n gsel-count">${nSel ? `<b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}` : "Nenhuma linha selecionada"}</span>
         <button type="button" class="btn ghost sm" data-gacao="preencher" ${nSel ? "" : "disabled"}>Preencher coluna…</button>
         <button type="button" class="btn ghost sm" data-gacao="sugerir"
           title="${nSel ? "Nas linhas selecionadas" : "Em todas as linhas visíveis"} com hospedeiro e sem grupo">Sugerir grupo do hospedeiro</button>
         <button type="button" class="btn danger sm" data-gacao="excluir" ${nSel ? "" : "disabled"}>Excluir</button>
-        ${nSel ? `<button type="button" class="btn ghost sm" data-gacao="limpar">Limpar seleção</button>` : ""}
+        <button type="button" class="btn ghost sm" data-gacao="limpar" ${nSel ? "" : "hidden"}>Limpar seleção</button>
         <span class="grow"></span>
         <button type="button" class="btn ghost sm" data-gacao="desfazer" ${podeDesfazer ? "" : "disabled"}
           title="${podeDesfazer ? "Desfazer: " + esc(undoStack[undoStack.length - 1].label) : "Nada para desfazer"}">↶ Desfazer</button>
       </div>`
-    + `<div class="grid-wrap"><table class="grid"><thead><tr>
-        <th class="stick" style="min-width:${LARG_1A_COL}px; cursor:default">
+    + `<div class="grid-wrap"><table class="grid" style="width:${totalW}px;"><thead><tr>
+        <th class="stick" style="width:${LARG_1A_COL}px; cursor:default">
           <input type="checkbox" class="gsel-todas" ${todos ? "checked" : ""} title="Selecionar todas as linhas visíveis (${rows.length})" aria-label="Selecionar todas">
         </th>${cabecalho}</tr></thead>`
-    + `<tbody>${corpo}</tbody></table></div>`
+    + `<tbody></tbody></table></div>`
     + `<div class="grid-help">Edite direto nas células — cada alteração salva sozinha.
        <kbd>Enter</kbd>/<kbd>↓</kbd> desce · <kbd>Tab</kbd> avança · <kbd>Ctrl</kbd>+<kbd>D</kbd> repete o valor de cima ·
        <kbd>Ctrl</kbd>+<kbd>Z</kbd> desfaz · <kbd>Shift</kbd>+clique seleciona um intervalo.
@@ -910,19 +1409,150 @@ function renderGrid(rows, cols, sort, cap) {
   const cbTodas = $("#coll-grid .gsel-todas");
   if (cbTodas) cbTodas.indeterminate = nSel > 0 && !todos;
   const wrap = $("#coll-grid .grid-wrap");
-  if (wrap && rolagem) { wrap.scrollTop = rolagem.top; wrap.scrollLeft = rolagem.left; }
+  const targetTop = rolagem ? Math.min(rolagem.top, rows.length * GRID_ROW_H) : 0;
+  renderGridWindow(true, targetTop);
+  if (wrap) {
+    if (rolagem) {
+      wrap.scrollTop = targetTop;
+      wrap.scrollLeft = rolagem.left;
+    }
+    wrap.addEventListener("scroll", () => {
+      if (gridScrollRaf) return;
+      gridScrollRaf = requestAnimationFrame(() => {
+        gridScrollRaf = 0;
+        renderGridWindow(false);
+      });
+    }, { passive: true });
+  }
+
   if (gridFoco) {
-    const linha = gridFoco.id ? [...document.querySelectorAll("#coll-grid tbody tr")].find(t => t.dataset.id === gridFoco.id) : null;
-    const alvo = linha && linha.querySelector(`input[data-key="${gridFoco.key}"]`);
-    if (alvo) alvo.focus({ preventScroll: false });
+    const foco = gridFoco;
     gridFoco = null;
+    const rIdx = foco.id ? gridRows.findIndex(r => r.id === foco.id) : -1;
+    const cIdx = cols.findIndex(c => c.key === foco.key);
+    if (rIdx >= 0 && cIdx >= 0) {
+      focusGridCell(rIdx, cIdx, { select: false, scrollHoriz: true });
+    }
   }
 }
 
+/* ================= lista virtualizada (>80 linhas) + seleção in-place ================= */
+
+function renderListaRowHtml(r, i, cols) {
+  const sel = gridSel.has(r.id);
+  let cells = "";
+  for (let j = 0; j < cols.length; j++) {
+    const c = cols[j];
+    cells += `<td class="${c.cls || ""}">${c.cell(r)}</td>`;
+  }
+  return `<tr class="rowlink${sel ? " sel" : ""}" data-kind="${collSub}" data-id="${r.id}" data-r="${i}">`
+    + `<td class="col-sel"><input type="checkbox" class="lsel" data-i="${i}" ${sel ? "checked" : ""} aria-label="Selecionar ${esc(r.code || r.collection || `linha ${i + 1}`)}"></td>`
+    + `${cells}</tr>`;
+}
+
+function renderListaWindow(force = false, overrideScrollTop = null) {
+  const tbl = $("#coll-table");
+  const tbody = tbl?.querySelector("tbody");
+  const wrap = tbl?.closest(".tblwrap");
+  if (!tbody || !wrap) return;
+  const total = gridRows.length;
+  const cols = listaColsActive;
+
+  if (!listaVirtActive) {
+    if (!force) return;
+    let html = "";
+    for (let i = 0; i < total; i++) html += renderListaRowHtml(gridRows[i], i, cols);
+    tbody.innerHTML = html;
+    listaVirtStart = 0;
+    listaVirtEnd = total;
+    return;
+  }
+
+  const scrollTop = overrideScrollTop !== null ? overrideScrollTop : wrap.scrollTop;
+  const viewH = estimatedViewportH(wrap);
+  const start = Math.max(0, Math.floor(scrollTop / LISTA_ROW_H) - LISTA_OVERSCAN);
+  const visible = Math.ceil(viewH / LISTA_ROW_H) + LISTA_OVERSCAN * 2 + 1;
+  const end = Math.min(total, start + visible);
+  if (!force && start === listaVirtStart && end === listaVirtEnd) return;
+
+  listaVirtStart = start;
+  listaVirtEnd = end;
+  const colSpan = cols.length + 1;
+  const parts = [];
+  if (start > 0) {
+    parts.push(`<tr class="lvirt-sp" aria-hidden="true"><td colspan="${colSpan}" style="height:${start * LISTA_ROW_H}px"></td></tr>`);
+  }
+  for (let i = start; i < end; i++) {
+    parts.push(renderListaRowHtml(gridRows[i], i, cols));
+  }
+  const rem = total - end;
+  if (rem > 0) {
+    parts.push(`<tr class="lvirt-sp" aria-hidden="true"><td colspan="${colSpan}" style="height:${rem * LISTA_ROW_H}px"></td></tr>`);
+  }
+  tbody.innerHTML = parts.join("");
+}
+
+function updateListaSelBar(nSel, nSelTotal) {
+  const selBar = $("#coll-selbar");
+  if (!selBar) return;
+  const mine = collSub === "mine";
+  selBar.hidden = !nSelTotal;
+  if (!nSelTotal) {
+    selBar.innerHTML = "";
+    return;
+  }
+  selBar.innerHTML = nSel
+    ? `<span class="selbar-count"><b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}${nSelTotal > nSel ? ` <span class="coords">(${nSelTotal} no total)</span>` : ""}</span>`
+      + `<div class="selbar-actions">`
+      + (mine ? `<button type="button" class="btn primary sm" data-lsel-acao="etq">Etiquetas</button>` : "")
+      + `<button type="button" class="btn ghost sm" data-lsel-acao="mat">Material examinado</button>`
+      + `<button type="button" class="btn ghost sm" data-lsel-acao="csv">CSV</button>`
+      + `<button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button>`
+      + `</div>`
+    : `<span class="selbar-count"><b>${nSelTotal}</b> ${nSelTotal === 1 ? "selecionada" : "selecionadas"} fora do filtro atual</span>`
+      + `<div class="selbar-actions"><button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button></div>`;
+}
+
+function syncListaSelectionUI() {
+  const t = $("#coll-table");
+  if (!t) return;
+  const nSel = countGridSelecionados();
+  const nSelTotal = gridSel.size;
+  const todos = gridRows.length > 0 && nSel === gridRows.length;
+
+  const rows = t.querySelectorAll("tbody tr.rowlink");
+  for (let i = 0; i < rows.length; i++) {
+    const tr = rows[i];
+    const sel = gridSel.has(tr.dataset.id);
+    tr.classList.toggle("sel", sel);
+    const cb = tr.querySelector("input.lsel");
+    if (cb && cb.checked !== sel) cb.checked = sel;
+  }
+  const cbTodas = t.querySelector(".lsel-todas");
+  if (cbTodas) {
+    cbTodas.checked = todos;
+    cbTodas.indeterminate = nSel > 0 && !todos;
+  }
+  updateListaSelBar(nSel, nSelTotal);
+}
+
+function bindListaScroll(wrap) {
+  if (!wrap || listaScrollBoundWrap === wrap) return;
+  listaScrollBoundWrap = wrap;
+  wrap.addEventListener("scroll", () => {
+    if (!listaVirtActive || listaScrollRaf) return;
+    listaScrollRaf = requestAnimationFrame(() => {
+      listaScrollRaf = 0;
+      renderListaWindow(false);
+    });
+  }, { passive: true });
+}
+
 export function renderColl() {
-  listaDups = codigosDuplicados();
+  ensureCollPerfStyles();
   const isCult = collSub === "cult";
   const mine = collSub === "mine";
+  if (mine) listaDups = codigosDuplicados();
 
   document.querySelectorAll("#coll-seg button").forEach(b => b.classList.toggle("active", b.dataset.sub === collSub));
   const btnMine = $("#coll-seg [data-sub=mine]");
@@ -961,7 +1591,13 @@ export function renderColl() {
         : "Espécimes examinados ou emprestados de herbários (FLOR, IAN, K, C, CBS…).";
   }
 
+  const t = $("#coll-table"), gridEl = $("#coll-grid");
   if (isCult) {
+    deactivateGridEditor({ commit: true });
+    teardownGridRuntime();
+    teardownListaRuntime();
+    if (t) t.innerHTML = "";
+    if (gridEl) gridEl.innerHTML = "";
     setHidden("#coll-filtro", true);
     setHidden("#coll-selbar", true);
     const cultEl = $("#coll-cultures");
@@ -974,11 +1610,23 @@ export function renderColl() {
   if (btnAdd) btnAdd.textContent = mine ? "+ Nova coleta" : "+ Nova amostra";
   const btnHemi = $("#btn-coll-hemi");
   if (btnHemi) btnHemi.setAttribute("aria-pressed", String(collSoHemiptera));
-  const t = $("#coll-table"), empty = $("#coll-empty"), selBar = $("#coll-selbar");
-  const CAP = 400; // desenha no máximo 400 linhas por vez: mantém a tela leve com milhares de registros
+  const empty = $("#coll-empty"), selBar = $("#coll-selbar");
   const cols = COLL_COLS[collSub], sort = collSort[collSub];
   const base = mine ? state.collections : state.samples;
   const colsOrdem = collView === "planilha" ? GRID_COLS[collSub] : cols;
+
+  // Pré-computa contagem de culturas por coleta em O(M) uma única vez por render na Lista
+  if (mine && collView !== "planilha") {
+    renderCultCountMap = new Map();
+    const cults = state.cultures || [];
+    for (let i = 0; i < cults.length; i++) {
+      const cu = cults[i];
+      if (cu && cu.collectionId) {
+        renderCultCountMap.set(cu.collectionId, (renderCultCountMap.get(cu.collectionId) || 0) + 1);
+      }
+    }
+  }
+
   const fq = filtroQualidade();
   const rows = sortColl(collFiltradas({ incluirNovos: true }), colsOrdem, sort);
   const chip = $("#coll-filtro");
@@ -991,77 +1639,99 @@ export function renderColl() {
 
   if (collView === "planilha") {
     if (selBar) selBar.hidden = true;
-    t.closest(".tblwrap").style.display = "none";
-    $("#coll-grid").style.display = "";
-    renderGrid(rows, gridColsVisiveis(), sort, CAP); // sempre desenha: a linha em branco serve para cadastrar
+    teardownListaRuntime();
+    if (t) {
+      t.innerHTML = "";
+      t.closest(".tblwrap").style.display = "none";
+    }
+    gridEl.style.display = "";
+    renderGrid(rows, gridColsVisiveis(), sort); // sempre desenha: a linha em branco serve para cadastrar
     empty.style.display = "none";
-    $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`
-      + (rows.length > CAP ? ` · editando as ${CAP} primeiras — use a busca para filtrar` : "");
+    $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`;
     return;
   }
-  t.closest(".tblwrap").style.display = "";
-  $("#coll-grid").style.display = "none";
+
+  // Modo Lista: limpa o DOM da Planilha para não manter nós ociosos escondidos
+  deactivateGridEditor({ commit: true });
+  teardownGridRuntime();
+  if (gridEl) {
+    gridEl.innerHTML = "";
+    gridEl.style.display = "none";
+  }
+
+  const tblWrap = t.closest(".tblwrap");
+  tblWrap.style.display = "";
 
   gridFiltered = rows;
-  gridRows = rows.slice(0, CAP);
-  const vivos = new Set(state[gridLista()].map(r => r.id));
-  gridSel.forEach(id => { if (!vivos.has(id)) gridSel.delete(id); });
-  const nSel = gridSelecionados().length;
+  gridRows = rows;
+  listaColsActive = cols;
+  if (gridSel.size) {
+    const vivos = new Set(state[gridLista()].map(r => r.id));
+    gridSel.forEach(id => { if (!vivos.has(id)) gridSel.delete(id); });
+  }
+  const nSel = countGridSelecionados();
   const nSelTotal = gridSel.size;
   const todos = rows.length > 0 && nSel === rows.length;
 
-  if (selBar) {
-    selBar.hidden = !nSelTotal;
-    if (nSelTotal) {
-      selBar.innerHTML = nSel
-        ? `<span class="selbar-count"><b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}${nSelTotal > nSel ? ` <span class="coords">(${nSelTotal} no total)</span>` : ""}</span>`
-          + `<div class="selbar-actions">`
-          + (mine ? `<button type="button" class="btn primary sm" data-lsel-acao="etq">Etiquetas</button>` : "")
-          + `<button type="button" class="btn ghost sm" data-lsel-acao="mat">Material examinado</button>`
-          + `<button type="button" class="btn ghost sm" data-lsel-acao="csv">CSV</button>`
-          + `<button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button>`
-          + `</div>`
-        : `<span class="selbar-count"><b>${nSelTotal}</b> ${nSelTotal === 1 ? "selecionada" : "selecionadas"} fora do filtro atual</span>`
-          + `<div class="selbar-actions"><button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button></div>`;
-    } else {
-      selBar.innerHTML = "";
-    }
+  updateListaSelBar(nSel, nSelTotal);
+
+  const prevListaScrollTop = tblWrap.scrollTop;
+  listaVirtActive = rows.length > LISTA_VIRT_THRESHOLD;
+  t.classList.toggle("lvirt", listaVirtActive);
+  if (listaVirtActive) {
+    tblWrap.style.maxHeight = "72vh";
+    tblWrap.style.overflowY = "auto";
+    bindListaScroll(tblWrap);
+  } else {
+    tblWrap.style.maxHeight = "";
+    tblWrap.style.overflowY = "";
   }
 
-  t.innerHTML = rows.length
-    ? `<thead>${collHeader(cols, sort, { todos, totalRows: rows.length })}</thead><tbody>`
-      + gridRows.map((r, i) => `<tr class="rowlink${gridSel.has(r.id) ? " sel" : ""}" data-kind="${collSub}" data-id="${r.id}">`
-        + `<td class="col-sel"><input type="checkbox" class="lsel" data-i="${i}" ${gridSel.has(r.id) ? "checked" : ""} aria-label="Selecionar ${esc(r.code || r.collection || `linha ${i + 1}`)}"></td>`
-        + cols.map(c => `<td class="${c.cls || ""}">${c.cell(r)}</td>`).join("") + `</tr>`).join("")
-      + `</tbody>`
-    : "";
-  const cbTodas = t.querySelector(".lsel-todas");
-  if (cbTodas) cbTodas.indeterminate = nSel > 0 && !todos;
+  if (rows.length) {
+    t.innerHTML = `<thead>${collHeader(cols, sort, { todos, totalRows: rows.length })}</thead><tbody></tbody>`;
+    const cbTodas = t.querySelector(".lsel-todas");
+    if (cbTodas) cbTodas.indeterminate = nSel > 0 && !todos;
+    const targetTop = listaVirtActive ? Math.min(prevListaScrollTop, rows.length * LISTA_ROW_H) : 0;
+    renderListaWindow(true, targetTop);
+    if (listaVirtActive && targetTop > 0) tblWrap.scrollTop = targetTop;
+  } else {
+    t.innerHTML = "";
+  }
 
   empty.style.display = rows.length ? "none" : "";
   const filtrado = !!(q || fq || collSoHemiptera);
   empty.textContent = filtrado
     ? (mine ? "Nenhuma coleta corresponde aos filtros atuais." : "Nenhuma amostra corresponde aos filtros atuais.")
     : (mine ? "Nenhuma coleta registrada ainda — use “+ Nova coleta” no campo." : "Nenhuma amostra de coleção cadastrada ainda.");
-  $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`
-    + (rows.length > CAP ? ` · mostrando as ${CAP} primeiras — use a busca para filtrar` : "");
+  $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`;
 }
 
 /* ================= edição de célula e ações da planilha ================= */
 
 const gridCols = () => GRID_COLS[collSub] || GRID_COLS.mine;
 
+function scheduleQualityBadgeRefresh() {
+  if (qualUpdateTimer !== null) clearTimeout(qualUpdateTimer);
+  qualUpdateTimer = setTimeout(() => {
+    qualUpdateTimer = null;
+    atualizarBotaoQualidade(true);
+  }, 150);
+}
+
 function gridCommit(input) {
   const col = gridCols().find(c => c.key === input.dataset.key);
   if (!col || col.readonly) return;
   const digitado = input.value.trim();
   const novo = normGridCell(col, input.value);
+  const adjusted = Boolean(novo && novo !== digitado);
   const piscar = () => {
-    if (!novo || novo === digitado) return;
+    if (!adjusted) return;
     input.title = `Ajustado de “${digitado}”`;
+    input.dataset.adjusted = "1";
     input.classList.remove("ajustado");
-    void input.offsetWidth;
-    input.classList.add("ajustado");
+    requestAnimationFrame(() => {
+      if (input.isConnected) input.classList.add("ajustado");
+    });
   };
   input.value = novo;
 
@@ -1075,7 +1745,8 @@ function gridCommit(input) {
     gridNovos.add(rec.id);
     pushUndo("Nova linha", gridLista(), [{ id: rec.id, before: null }]);
     gridFoco = { id: rec.id, key: col.key };
-    save({ dirtyLists: [gridLista()], views: ["coll", "dash", "mapa", "trip"] });
+    gridActiveEditor = null;
+    save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["coll", "dash", "mapa", "trip"] });
     markDirty(["coll", "dash", "mapa", "trip"]);
     renderDirty();
     return;
@@ -1087,11 +1758,16 @@ function gridCommit(input) {
   if ((rec[col.key] ?? "") === novo) { piscar(); return; } // nada mudou: não sincroniza à toa
   const antes = { ...rec };
   rec[col.key] = novo;
+  SEARCH_CACHE.delete(rec);
   if (col.key === "site") syncSiteId(rec);
   let extra = "";
   if (col.key === "host" && preencherGrupoAprendido(rec)) {
-    const celGrupo = tr.querySelector('input[data-key="hostGroup"]');
-    if (celGrupo) celGrupo.value = rec.hostGroup;
+    const celGrupo = tr?.querySelector('td[data-key="hostGroup"]');
+    if (celGrupo) {
+      const inpGrupo = celGrupo.querySelector("input");
+      if (inpGrupo) inpGrupo.value = rec.hostGroup;
+      else celGrupo.textContent = rec.hostGroup;
+    }
     extra = ` (grupo: ${rec.hostGroup})`;
   }
   if (collSub === "mine" && (col.key === "genome" || col.key === "hostSeq" || col.key === "hostDna")) {
@@ -1099,19 +1775,21 @@ function gridCommit(input) {
     if (cophyloTd) cophyloTd.innerHTML = renderCophyloCell(rec);
   }
   pushUndo(`${col.label} de ${rec.code || rec.collection || "registro"}${extra}`, gridLista(), [{ id: rec.id, before: antes }]);
-  if (col.key === "code") {
-    save({ dirtyLists: [gridLista()], views: ["coll", "dash", "mapa", "trip"] });
-    markDirty(["coll", "dash", "mapa", "trip"]);
-    renderDirty();
-    return; // pode criar/desfazer duplicidade
-  }
+  syncGridUndoBtn();
   piscar();
-  save({ dirtyLists: [gridLista()], views: ["dash", "mapa", "trip"] });
+  save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["dash", "mapa", "trip"], deferPersist: true });
+  if (collSub === "mine" && col.key === "code") {
+    const { oldK, newK } = updateCodeDupCache(antes.code, novo);
+    gridDups = listaDups;
+    syncGridDupCells(oldK, newK);
+    scheduleQualityBadgeRefresh();
+  }
 }
 
 function gridExcluir() {
   const alvos = gridSelecionados();
   if (!alvos.length) return;
+  deactivateGridEditor({ commit: true });
   const nome = collSub === "mine" ? "coleta" : "amostra";
   if (!confirmDialog(`Excluir ${alvos.length} ${nome}${alvos.length > 1 ? "s" : ""}?\n\n`
     + alvos.slice(0, 8).map(r => "• " + (r.code || r.collection || "(sem código)") + (r.currentId ? " — " + r.currentId : "")).join("\n")
@@ -1132,6 +1810,7 @@ function gridExcluir() {
 function gridPreencher() {
   const alvos = gridSelecionados();
   if (!alvos.length) return;
+  deactivateGridEditor({ commit: true });
   const cols = (GRID_COLS[collSub] || GRID_COLS.mine).filter(c => !c.stick && !c.readonly);
   openModal({
     title: `Preencher coluna em ${alvos.length} ${alvos.length === 1 ? "linha" : "linhas"}`,
@@ -1156,6 +1835,7 @@ function gridPreencher() {
       const entries = mudar.map(r => ({ id: r.id, before: { ...r } }));
       mudar.forEach(r => {
         r[col.key] = valor;
+        SEARCH_CACHE.delete(r);
         if (col.key === "site") syncSiteId(r);
       });
       pushUndo(`${col.label} em ${mudar.length} ${mudar.length === 1 ? "linha" : "linhas"}`, gridLista(), entries);
@@ -1258,9 +1938,9 @@ function openNewCollectionModal({ forceCampo = false } = {}) {
 export function openRecord(kind, id) {
   const mine = kind === "mine";
   const lista = mine ? "collections" : "samples";
-  const rec = state[lista].find(x => x.id === id);
+  const rec = mine ? collectionById(id) : state.samples.find(x => x && x.id === id);
   if (!rec) return;
-  const atual = () => state[lista].find(x => x.id === id);
+  const atual = () => (mine ? collectionById(id) : state.samples.find(x => x && x.id === id));
   const initialValues = mine && !rec.site && rec.siteId
     ? { ...rec, site: siteById(rec.siteId)?.name || "" }
     : rec;
@@ -1297,6 +1977,7 @@ export function openRecord(kind, id) {
       const dados = mine ? normalizeMineRecord(d) : normalizeSampleRecord(d);
       const antes = { ...alvo };
       Object.assign(alvo, dados);
+      SEARCH_CACHE.delete(alvo);
       pushUndo(mine ? "Edição de " + (alvo.code || "coleta") : "Edição de amostra", lista, [{ id, before: antes }]);
     },
     onDelete: () => {
@@ -1311,12 +1992,16 @@ export function openRecord(kind, id) {
 /* ================= helpers externos (atalho PWA e filtro vindo do mapa/painel) ================= */
 
 export function setCollSub(sub) {
+  clearSearchDebounce();
+  deactivateGridEditor({ commit: true });
   collSub = (sub === "ext" || sub === "cult") ? sub : "mine";
   gridSel.clear();
   gridAncora = null;
 }
 
 export function setCollFilter(filtro, { view, sub } = {}) {
+  clearSearchDebounce();
+  deactivateGridEditor({ commit: true });
   collFiltro = filtro;
   collSub = sub === "ext" || filtro?.scope === "ext" ? "ext" : "mine";
   gridSel.clear();
@@ -1332,8 +2017,14 @@ export function setCollFilter(filtro, { view, sub } = {}) {
 }
 
 export function clearCollFilter() {
+  clearSearchDebounce();
   collFiltro = null;
   renderColl();
+}
+
+function onCollHide() {
+  clearSearchDebounce();
+  deactivateGridEditor({ commit: true });
 }
 
 let inited = false;
@@ -1341,7 +2032,7 @@ export function initColl() {
   if (inited) return;
   inited = true;
 
-  registerView("coll", renderColl);
+  registerView("coll", renderColl, { onHide: onCollHide });
   setUndoHandler(undo);
   initGbifModal({ pushUndo });
   initExportModals({ openRecord, pushUndo });
@@ -1357,10 +2048,15 @@ export function initColl() {
   $("#coll-search")?.addEventListener("input", e => {
     collQuery = e.target.value;
     gridAncora = null;
-    renderColl();
+    clearSearchDebounce();
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      renderColl();
+    }, SEARCH_DEBOUNCE_MS);
   });
 
   $("#btn-coll-hemi")?.addEventListener("click", () => {
+    clearSearchDebounce();
     collSoHemiptera = !collSoHemiptera;
     lsSet(PREF_COLL_HEMI, collSoHemiptera ? "1" : "0");
     gridAncora = null;
@@ -1370,6 +2066,8 @@ export function initColl() {
   $("#coll-view")?.addEventListener("click", e => {
     const b = e.target.closest("button");
     if (!b) return;
+    clearSearchDebounce();
+    deactivateGridEditor({ commit: true });
     collView = b.dataset.view;
     gridAncora = null;
     lsSet(PREF_COLL_VIEW, collView);
@@ -1386,7 +2084,7 @@ export function initColl() {
     if (acao === "limpar") {
       gridSel.clear();
       gridAncora = null;
-      renderColl();
+      syncListaSelectionUI();
       return;
     }
     const regs = matAlvos();
@@ -1399,7 +2097,7 @@ export function initColl() {
     if (checked) gridFiltered.forEach(r => gridSel.add(r.id));
     else gridFiltered.forEach(r => gridSel.delete(r.id));
     gridAncora = null;
-    renderColl();
+    syncListaSelectionUI();
   };
 
   const toggleListaRow = (i, marcar, shiftKey) => {
@@ -1416,7 +2114,7 @@ export function initColl() {
       gridSel.delete(gridRows[i].id);
     }
     gridAncora = i;
-    renderColl();
+    syncListaSelectionUI();
   };
 
   $("#coll-table")?.addEventListener("mousedown", e => {
@@ -1449,6 +2147,8 @@ export function initColl() {
       if (sort.key === key) sort.dir = sort.dir === "asc" ? "desc" : "asc";
       else { sort.key = key; sort.dir = key === "date" ? "desc" : "asc"; }
       gridAncora = null;
+      const wrap = $("#coll-table")?.closest(".tblwrap");
+      if (wrap) wrap.scrollTop = 0;
       renderColl();
       return;
     }
@@ -1463,51 +2163,105 @@ export function initColl() {
     openRecord(row.dataset.kind, row.dataset.id);
   });
 
-  $("#coll-grid")?.addEventListener("change", e => {
+  const gridEl = $("#coll-grid");
+
+  gridEl?.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const td = e.target.closest("td.gcell");
+    if (!td || td.dataset.editing === "1") return;
+    e.preventDefault();
+    activateGridCell(td, { select: false });
+  });
+
+  gridEl?.addEventListener("focusin", e => {
+    const td = e.target.closest("td.gcell");
+    if (!td || td.dataset.editing === "1") return;
+    activateGridCell(td, { select: true });
+  });
+
+  gridEl?.addEventListener("focusout", e => {
+    if (gridActiveEditor && e.target === gridActiveEditor.input) {
+      deactivateGridEditor({ commit: true });
+    }
+  });
+
+  gridEl?.addEventListener("change", e => {
     if (e.target.matches("input[data-key]")) gridCommit(e.target);
   });
 
-  $("#coll-grid")?.addEventListener("keydown", e => {
+  gridEl?.addEventListener("keydown", e => {
     const el = e.target;
     if (!el.matches("input[data-key]")) return;
     const r = +el.dataset.r, c = +el.dataset.c;
     const ir = dr => {
-      const alvo = $(`#coll-grid input[data-r="${r + dr}"][data-c="${c}"]`);
-      if (!alvo) return;
+      const nextR = r + dr;
+      if (nextR < 0 || nextR > gridRows.length) return;
       e.preventDefault();
       if (el.dataset.new && el.value.trim()) { gridCommit(el); return; } // a linha nova redesenha a grade
-      gridCommit(el);
-      alvo.focus();
-      alvo.select();
+      deactivateGridEditor({ commit: true });
+      focusGridCell(nextR, c, { select: true });
     };
-    if (e.key === "Enter" || e.key === "ArrowDown") ir(e.shiftKey && e.key === "Enter" ? -1 : 1);
-    else if (e.key === "ArrowUp") ir(-1);
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { // repete o valor de cima
-      const acima = $(`#coll-grid input[data-r="${r - 1}"][data-c="${c}"]`);
-      if (acima) { e.preventDefault(); el.value = acima.value; gridCommit(el); }
+    if (e.key === "Enter" || e.key === "ArrowDown") {
+      ir(e.shiftKey && e.key === "Enter" ? -1 : 1);
+    } else if (e.key === "ArrowUp") {
+      ir(-1);
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      if (el.dataset.new && el.value.trim()) { gridCommit(el); return; }
+      const step = e.shiftKey ? -1 : 1;
+      let tr = r, tc = c + step;
+      const nCols = gridColsActive.length;
+      while (tr >= 0 && tr <= gridRows.length) {
+        if (tc < 0) { tr--; tc = nCols - 1; continue; }
+        if (tc >= nCols) { tr++; tc = 0; continue; }
+        if (!gridColsActive[tc]?.readonly) break;
+        tc += step;
+      }
+      deactivateGridEditor({ commit: true });
+      if (tr >= 0 && tr <= gridRows.length && tc >= 0 && tc < nCols) {
+        focusGridCell(tr, tc, { select: true, scrollHoriz: true });
+      }
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { // repete o valor de cima
+      if (r > 0 && gridRows[r - 1]) {
+        const col = gridColsActive[c] || gridCols().find(x => x.key === el.dataset.key);
+        if (col && !col.readonly) {
+          e.preventDefault();
+          el.value = String(gridCellValue(gridRows[r - 1], col) ?? "");
+          gridCommit(el);
+        }
+      }
     } else if (e.key === "Escape") { // desfaz a digitação da célula
-      const rec = gridRec(el.closest("tr")?.dataset.id || "");
-      el.value = rec ? rec[el.dataset.key] ?? "" : "";
-      el.blur();
+      e.preventDefault();
+      deactivateGridEditor({ commit: false, revert: true });
     }
   });
 
-  $("#coll-grid")?.addEventListener("click", e => {
+  gridEl?.addEventListener("click", e => {
+    const td = e.target.closest("td.gcell");
+    if (td && td.dataset.editing !== "1") {
+      activateGridCell(td, { select: false });
+      return;
+    }
     const th = e.target.closest("th[data-sort]");
     if (th) {
+      deactivateGridEditor({ commit: true });
       const sort = collSort[collSub], key = th.dataset.sort;
       if (sort.key === key) sort.dir = sort.dir === "asc" ? "desc" : "asc";
       else { sort.key = key; sort.dir = key === "date" ? "desc" : "asc"; }
       renderColl();
       const w = $("#coll-grid .grid-wrap");
-      if (w) w.scrollTop = 0;
+      if (w) { w.scrollTop = 0; renderGridWindow(true); }
       return;
     }
-    if (e.target.closest(".gabrir")) { openRecord(collSub, e.target.closest("tr").dataset.id); return; }
+    if (e.target.closest(".gabrir")) {
+      deactivateGridEditor({ commit: true });
+      openRecord(collSub, e.target.closest("tr").dataset.id);
+      return;
+    }
     if (e.target.matches(".gsel-todas")) {
       if (e.target.checked) gridFiltered.forEach(r => gridSel.add(r.id)); else gridSel.clear();
       gridAncora = null;
-      renderColl();
+      syncGridSelectionUI();
       return;
     }
     if (e.target.matches(".gsel")) {
@@ -1515,14 +2269,19 @@ export function initColl() {
       const marcar = e.target.checked;
       if (e.shiftKey && gridAncora !== null) {
         const [a, b] = [Math.min(gridAncora, i), Math.max(gridAncora, i)];
-        for (let k = a; k <= b; k++) marcar ? gridSel.add(gridRows[k].id) : gridSel.delete(gridRows[k].id);
-      } else marcar ? gridSel.add(gridRows[i].id) : gridSel.delete(gridRows[i].id);
+        for (let k = a; k <= b; k++) {
+          if (gridRows[k]) marcar ? gridSel.add(gridRows[k].id) : gridSel.delete(gridRows[k].id);
+        }
+      } else if (gridRows[i]) {
+        marcar ? gridSel.add(gridRows[i].id) : gridSel.delete(gridRows[i].id);
+      }
       gridAncora = i;
-      renderColl();
+      syncGridSelectionUI();
       return;
     }
     const grupo = e.target.closest("[data-ggrupo]")?.dataset.ggrupo;
     if (grupo) {
+      deactivateGridEditor({ commit: true });
       gridGrupo = grupo;
       lsSet(PREF_GRID_GRUPO, grupo);
       renderColl();
@@ -1530,10 +2289,12 @@ export function initColl() {
     }
     const acao = e.target.closest("[data-gacao]")?.dataset.gacao;
     if (acao === "desfazer") undo();
-    else if (acao === "limpar") { gridSel.clear(); renderColl(); }
+    else if (acao === "limpar") { gridSel.clear(); gridAncora = null; syncGridSelectionUI(); }
     else if (acao === "excluir") gridExcluir();
     else if (acao === "preencher") gridPreencher();
     else if (acao === "sugerir") {
+      deactivateGridEditor({ commit: true });
+      ensureGridDatalist("dl-grupo");
       sugerirGrupos({
         base: gridSel.size ? gridSelecionados() : gridFiltered,
         temSelecao: gridSel.size > 0,
