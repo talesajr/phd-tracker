@@ -310,16 +310,20 @@ afterEach(() => {
 /* ================= State, LWW merge, settings & relational helpers ================= */
 
 describe("State normalization, LWW merge & tombstones", () => {
-  test("seed initializes all 15 LISTS empty with tombstone maps and _mergeV=1", () => {
+  test("seed initializes all 17 LISTS empty with tombstone maps and _mergeV=1", () => {
     const s = seed();
-    assert.equal(LISTS.length, 15);
+    assert.equal(LISTS.length, 17);
     assert.ok(LISTS.includes("cultures"));
     assert.ok(LISTS.includes("taxa"));
     assert.ok(LISTS.includes("checklistMeta"));
+    assert.ok(LISTS.includes("courses"));
+    assert.ok(LISTS.includes("meetings"));
     LISTS.forEach(k => assert.deepEqual(s[k], []));
     assert.deepEqual(s.cultures, []);
     assert.deepEqual(s.taxa, []);
     assert.deepEqual(s.checklistMeta, []);
+    assert.deepEqual(s.courses, []);
+    assert.deepEqual(s.meetings, []);
     assert.deepEqual(s._deleted, {});
     assert.deepEqual(s._delList, {});
     assert.equal(s._mergeV, 1);
@@ -335,12 +339,16 @@ describe("State normalization, LWW merge & tombstones", () => {
       cultures: "bad",
       taxa: null,
       checklistMeta: {},
-      _deleted: { delOk: 1000, delCult: 1001, delTax: 1002, delMeta: 1003 },
+      courses: "invalid",
+      meetings: 123,
+      _deleted: { delOk: 1000, delCult: 1001, delTax: 1002, delMeta: 1003, delCrs: 1004, delMtg: 1005 },
       _delList: {
         delOk: "collections",
         delCult: "cultures",
         delTax: "taxa",
         delMeta: "checklistMeta",
+        delCrs: "courses",
+        delMtg: "meetings",
         orphan: "collections",
         badList: "nonexistent",
       },
@@ -350,12 +358,23 @@ describe("State normalization, LWW merge & tombstones", () => {
     assert.deepEqual(messy.cultures, []);
     assert.deepEqual(messy.taxa, []);
     assert.deepEqual(messy.checklistMeta, []);
-    assert.deepEqual(messy._deleted, { delOk: 1000, delCult: 1001, delTax: 1002, delMeta: 1003 });
+    assert.deepEqual(messy.courses, []);
+    assert.deepEqual(messy.meetings, []);
+    assert.deepEqual(messy._deleted, {
+      delOk: 1000,
+      delCult: 1001,
+      delTax: 1002,
+      delMeta: 1003,
+      delCrs: 1004,
+      delMtg: 1005,
+    });
     assert.deepEqual(messy._delList, {
       delOk: "collections",
       delCult: "cultures",
       delTax: "taxa",
       delMeta: "checklistMeta",
+      delCrs: "courses",
+      delMtg: "meetings",
     });
 
     const badMaps = normalizeState({ _deleted: [], _delList: [] });
@@ -895,7 +914,7 @@ describe("Sharded Firestore sync", () => {
     assert.equal(getSession(), null);
   });
 
-  test("restauracaoPendente forces full 15-list push, suppresses pre-restore cloud items, preserves newer edits, and clears on ack", async () => {
+  test("restauracaoPendente forces full 17-list push, suppresses pre-restore cloud items, preserves newer edits, and clears on ack", async () => {
     const now = Date.now();
     const mock = createMockFirestore({
       shards: {
@@ -929,6 +948,8 @@ describe("Sharded Firestore sync", () => {
     backup.cultures = [{ id: "cu-backup", code: "TAJ010-C1" }];
     backup.taxa = [{ id: "tx-backup", workingName: "O. sp. nov. 1" }];
     backup.checklistMeta = [{ id: "o-neonutans", hasGenbank: true }];
+    backup.courses = [{ id: "crs-backup", code: "BOT-601", name: "Sistemática de Fungos" }];
+    backup.meetings = [{ id: "mtg-backup", date: "2026-12-03", title: "Alinhamento MS 1" }];
     replaceState(backup);
 
     assert.equal(isRestorePending(), true);
@@ -941,14 +962,14 @@ describe("Sharded Firestore sync", () => {
     assert.equal(isRestorePending(), true);
     assert.ok(globalThis.localStorage.getItem(RESTORE_KEY));
 
-    // Now restore connectivity -> pushState routes through pullCore and force-pushes ALL 15 LISTS
+    // Now restore connectivity -> pushState routes through pullCore and force-pushes ALL 17 LISTS
     globalThis.fetch = mock.mockFetch;
     mock.calls.length = 0;
 
     const okRes = await pushState();
     assert.equal(okRes.ok, true);
     assert.equal(okRes.mode, "sharded");
-    assert.equal(okRes.pushedLists.length, 15);
+    assert.equal(okRes.pushedLists.length, 17);
     assert.equal(okRes.pushedLists.length, LISTS.length);
     assert.deepEqual([...okRes.pushedLists].sort(), [...LISTS].sort());
 
@@ -960,6 +981,8 @@ describe("Sharded Firestore sync", () => {
     assert.ok(patchedLists.includes("cultures"));
     assert.ok(patchedLists.includes("taxa"));
     assert.ok(patchedLists.includes("checklistMeta"));
+    assert.ok(patchedLists.includes("courses"));
+    assert.ok(patchedLists.includes("meetings"));
 
     // Pre-restore cloud items suppressed; backup items + post-restore cloud edits preserved
     const finalColIds = getState().collections.map(c => c.id).sort();
@@ -970,6 +993,8 @@ describe("Sharded Firestore sync", () => {
     assert.deepEqual(mock.readShardData("cultures").items.map(c => c.id), ["cu-backup"]);
     assert.deepEqual(mock.readShardData("taxa").items.map(t => t.id), ["tx-backup"]);
     assert.deepEqual(mock.readShardData("checklistMeta").items.map(m => m.id), ["o-neonutans"]);
+    assert.deepEqual(mock.readShardData("courses").items.map(c => c.id), ["crs-backup"]);
+    assert.deepEqual(mock.readShardData("meetings").items.map(m => m.id), ["mtg-backup"]);
     assert.equal(typeof mock.readShardData("collections").deleted["c-cloud-old"], "number");
     assert.equal(typeof mock.readShardData("trips").deleted["t-cloud-old"], "number");
     assert.equal(typeof mock.readShardData("cultures").deleted["cu-cloud-old"], "number");
@@ -1050,5 +1075,100 @@ describe("Sharded Firestore sync", () => {
       ["o-neonutans", "o-araracuarensis"],
     );
     assert.deepEqual(mock.readShardData("checklistMeta").deleted, {});
+  });
+
+  test("courses and meetings participate in sharded Firestore pull, delta-only push, LWW merge, and per-shard tombstones", async () => {
+    const now = Date.now();
+    const mock = createMockFirestore({
+      shards: {
+        courses: {
+          items: [
+            { id: "crs1", code: "BOT-601", name: "Sistemática de Fungos", credits: 4, status: "em_curso", _u: now - 5000 },
+          ],
+          deleted: {},
+          updatedAt: now - 5000,
+        },
+        meetings: {
+          items: [
+            { id: "mtg1", date: "2026-12-03", title: "Alinhamento MS 1", topic: "taxonomia", _u: now - 5000 },
+          ],
+          deleted: {},
+          updatedAt: now - 5000,
+        },
+      },
+    });
+    globalThis.fetch = mock.mockFetch;
+    saveSession(validSession());
+
+    // 1. Sharded pull adopts courses and meetings shards cleanly
+    const pullRes = await pull({ forceAdopt: true });
+    assert.equal(pullRes.ok, true);
+    assert.equal(pullRes.mode, "sharded");
+    assert.deepEqual(pullRes.pushedLists, []);
+    assert.deepEqual(getState().courses.map(x => x.id), ["crs1"]);
+    assert.deepEqual(getState().meetings.map(x => x.id), ["mtg1"]);
+
+    // 2. Modify ONLY courses -> uploads ONLY /lists/courses
+    mock.calls.length = 0;
+    getState().courses.push({
+      id: "crs2",
+      code: "BOT-614",
+      name: "Filogenética Molecular",
+      credits: 4,
+      status: "planejada",
+    });
+    save({ skipSync: true });
+
+    const crsPush = await pushState();
+    assert.equal(crsPush.ok, true);
+    assert.deepEqual(crsPush.pushedLists, ["courses"]);
+    const crsPatches = mock.calls.filter(c => c.method === "PATCH");
+    assert.equal(crsPatches.length, 1);
+    assert.match(crsPatches[0].pathname, /\/lists\/courses$/);
+    assert.deepEqual(mock.readShardData("courses").items.map(x => x.id), ["crs1", "crs2"]);
+
+    // 3. Delete crs1 and add mtg2 -> uploads ONLY courses & meetings with per-shard tombstone routing
+    mock.calls.length = 0;
+    getState().courses = getState().courses.filter(c => c.id !== "crs1");
+    getState().meetings.push({
+      id: "mtg2",
+      date: "2026-12-05",
+      title: "Planejamento Créditos 2027/1",
+      topic: "disciplinas",
+      actions: [{ id: "a1", text: "Confirmar matrícula", dueDate: "2026-12-10", done: false }],
+    });
+    save({ skipSync: true });
+
+    const bothPush = await pushState();
+    assert.equal(bothPush.ok, true);
+    assert.deepEqual([...bothPush.pushedLists].sort(), ["courses", "meetings"]);
+    const patchedNames = mock.calls
+      .filter(c => c.method === "PATCH")
+      .map(c => c.pathname.split("/").pop())
+      .sort();
+    assert.deepEqual(patchedNames, ["courses", "meetings"]);
+
+    assert.deepEqual(mock.readShardData("courses").items.map(x => x.id), ["crs2"]);
+    assert.equal(typeof mock.readShardData("courses").deleted.crs1, "number");
+    assert.deepEqual(mock.readShardData("meetings").items.map(x => x.id), ["mtg1", "mtg2"]);
+    assert.deepEqual(mock.readShardData("meetings").deleted, {});
+
+    // 4. Verify LWW merge & tombstone routing for courses and meetings directly
+    const merged = mergeStates(
+      normalizeState({
+        courses: [{ id: "crsA", name: "Old", _u: now - 4000 }],
+        meetings: [{ id: "mtgA", title: "Old", _u: now - 4000 }],
+      }),
+      normalizeState({
+        courses: [{ id: "crsA", name: "Newer", _u: now - 1000 }],
+        meetings: [],
+        _deleted: { mtgA: now - 1000 },
+        _delList: { mtgA: "meetings" },
+      }),
+    );
+    assert.equal(merged.courses[0].name, "Newer");
+    assert.deepEqual(merged.meetings, []);
+    assert.deepEqual(deletedForList(merged, "meetings"), { mtgA: now - 1000 });
+    assert.deepEqual(deletedForList(merged, "courses"), {});
   });
 });

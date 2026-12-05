@@ -1,18 +1,50 @@
-/* ================= aba: financiamentos, custos e prestação de contas ================= */
+/* ================= pilar: Recursos (financiamentos, custos e prestação de contas) ================= */
 import {
   BUDGET_CATEGORIES,
   FUNDING_SOURCES_DEFAULT,
   PROPOSAL_BUCKETS,
 } from "../../data/expedition-playbooks.js";
-import { GRANT_STATUS } from "../config.js";
+import { GRANT_STATUS, PREF_FUND_SUB } from "../config.js";
 import { esc, fmtDate, isSafeHttpUrl, normTxt, uid } from "../norm.js";
-import { getUsdBrl, setSetting, state } from "../state.js";
-import { $, icon, markDirty, openModal, registerView, renderDirty, toast } from "../ui.js";
+import { getUsdBrl, lsGet, lsSet, setSetting, state } from "../state.js";
+import {
+  $,
+  $$,
+  icon,
+  markDirty,
+  openModal,
+  refreshDynamicIsland,
+  registerView,
+  renderDirty,
+  toast,
+} from "../ui.js";
 import { exportExpensesCSV, inferTripBucket, openExpenseEditor } from "./dossier.js";
 
 const BUCKET_MAP = new Map(PROPOSAL_BUCKETS.map(b => [b.id, b]));
 const CATEGORY_MAP = new Map(BUDGET_CATEGORIES.map(c => [c.id, c]));
 const DEFAULT_SOURCE_MAP = new Map(FUNDING_SOURCES_DEFAULT.map(f => [f.id, f.label]));
+
+const FUND_SUB_ALIASES = {
+  grants: "grants",
+  financiamentos: "grants",
+  bolsas: "grants",
+  orcamento: "orcamento",
+  "orçamento": "orcamento",
+  expenses: "orcamento",
+  prestacao: "orcamento",
+  "prestação": "orcamento",
+  custos: "orcamento",
+};
+
+function normalizeFundSub(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  return FUND_SUB_ALIASES[key] || "";
+}
+
+let fundSub = (() => {
+  const saved = normalizeFundSub(lsGet(PREF_FUND_SUB));
+  return saved || "grants";
+})();
 
 const CURRENCY_OPTIONS = [
   ["", "—"],
@@ -222,6 +254,44 @@ function burnBarsHtml(proposalUsd, planUsd, actualUsd) {
   </div>`;
 }
 
+/* ================= sub-abas Expandable Tabs (#fund-seg: grants | orcamento) ================= */
+
+export function getFundSub() {
+  return fundSub;
+}
+
+export function setFundSub(sub, { persist = true, render = true } = {}) {
+  const normalized = normalizeFundSub(sub);
+  if (!normalized) return fundSub;
+  fundSub = normalized;
+  if (persist) lsSet(PREF_FUND_SUB, fundSub);
+  if (render) renderFund();
+  return fundSub;
+}
+
+function syncFundSubUI() {
+  if (typeof document === "undefined") return;
+  const isGrants = fundSub === "grants";
+
+  $$("#fund-seg button[data-sub]").forEach(btn => {
+    const active = normalizeFundSub(btn.dataset.sub) === fundSub;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const grantsPane = $("#fund-grants-pane");
+  const orcPane = $("#fund-orcamento-pane");
+  if (grantsPane) grantsPane.hidden = !isGrants;
+  if (orcPane) orcPane.hidden = isGrants;
+
+  const btnAddGrant = $("#btn-add-grant");
+  const btnCsvExp = $("#btn-csv-exp");
+  const btnAddExp = $("#btn-add-exp");
+  if (btnAddGrant) btnAddGrant.hidden = !isGrants;
+  if (btnCsvExp) btnCsvExp.hidden = isGrants;
+  if (btnAddExp) btnAddExp.hidden = isGrants;
+}
+
 export function renderFxButton() {
   const btn = $("#btn-fx-rate");
   if (!btn) return;
@@ -231,7 +301,7 @@ export function renderFxButton() {
 export function renderGrants() {
   const wrap = $("#grant-cards");
   if (!wrap) return;
-  wrap.innerHTML = state.grants.map(g => {
+  wrap.innerHTML = (state.grants || []).map(g => {
     const [cls, lbl] = GRANT_STATUS[g.status] || ["", g.status];
     const amtTxt = formatGrantAmount(g);
     const agencyParts = [
@@ -420,6 +490,8 @@ export function renderExpenses() {
 }
 
 export function renderFund() {
+  if (typeof document === "undefined") return;
+  syncFundSubUI();
   renderFxButton();
   renderGrants();
   renderCosts();
@@ -430,126 +502,151 @@ let inited = false;
 export function initFund() {
   if (inited) return;
   inited = true;
+
+  registerView("recursos", renderFund);
   registerView("fund", renderFund);
 
-  $("#btn-fx-rate")?.addEventListener("click", () => {
-    const cur = getUsdBrl();
-    openModal({
-      title: "Cotação USD → BRL",
-      fields: [
-        { key: "usdBrl", label: "Cotação (R$ por US$ 1,00 — sincronizada entre aparelhos)", type: "text", inputmode: "decimal", required: true },
-      ],
-      values: { usdBrl: String(cur).replace(".", ",") },
-      dirtyLists: ["settings"],
-      saveViews: ["fund", "trip", "dash"],
-      onSave: d => {
-        const val = parseFloat(String(d.usdBrl ?? "").trim().replace(",", "."));
-        if (!Number.isFinite(val) || val <= 0 || val > 100) {
-          toast("Informe uma cotação válida (ex.: 5,17).");
-          return false;
-        }
-        setSetting("usdBrl", Math.round(val * 100) / 100, { views: ["fund", "trip", "dash"] });
-        markDirty(["fund", "trip", "dash"]);
-        renderDirty();
-        toast(`Cotação atualizada: US$ 1 = R$ ${fmtFx(getUsdBrl())}.`);
-        return "noop";
-      },
+  if (typeof document !== "undefined") {
+    $("#fund-seg")?.addEventListener("click", e => {
+      const btn = e.target?.closest?.("button[data-sub]");
+      if (!btn) return;
+      setFundSub(btn.dataset.sub);
     });
-  });
 
-  $("#grant-cards")?.addEventListener("click", e => {
-    const id = e.target.closest("[data-edit-grant]")?.dataset.editGrant;
-    if (!id) return;
-    const g = state.grants.find(x => x.id === id);
-    if (!g) return;
-    openModal({
-      title: "Editar financiamento",
-      fields: grantFields(),
-      values: g,
-      dirtyLists: ["grants"],
-      saveViews: ["fund", "dash", "trip"],
-      onSave: d => {
-        const name = String(d.name || "").trim();
-        if (!name) { toast("Preencha o nome do financiamento."); return false; }
-        const amountNum = parseOptionalNumber(d.amountNum);
-        Object.assign(g, d, {
-          name,
-          amountNum,
-          currency: amountNum !== "" ? (d.currency || "") : (d.currency || ""),
-        });
-      },
-      onDelete: () => { state.grants = state.grants.filter(x => x.id !== id); },
+    $("#btn-fx-rate")?.addEventListener("click", () => {
+      const cur = getUsdBrl();
+      openModal({
+        title: "Cotação USD → BRL",
+        fields: [
+          { key: "usdBrl", label: "Cotação (R$ por US$ 1,00 — sincronizada entre aparelhos)", type: "text", inputmode: "decimal", required: true },
+        ],
+        values: { usdBrl: String(cur).replace(".", ",") },
+        dirtyLists: ["settings"],
+        saveViews: ["recursos", "campo", "hoje"],
+        onSave: d => {
+          const val = parseFloat(String(d.usdBrl ?? "").trim().replace(",", "."));
+          if (!Number.isFinite(val) || val <= 0 || val > 100) {
+            toast("Informe uma cotação válida (ex.: 5,17).");
+            return false;
+          }
+          setSetting("usdBrl", Math.round(val * 100) / 100, { views: ["recursos", "campo", "hoje"] });
+          markDirty(["recursos", "campo", "hoje"]);
+          renderDirty();
+          toast(`Cotação atualizada: US$ 1 = R$ ${fmtFx(getUsdBrl())}.`);
+          return "noop";
+        },
+      });
     });
-  });
 
-  $("#btn-add-grant")?.addEventListener("click", () => {
-    openModal({
-      title: "Novo financiamento",
-      fields: grantFields(),
-      values: { status: "planejado" },
-      dirtyLists: ["grants"],
-      saveViews: ["fund", "dash", "trip"],
-      onSave: d => {
-        const name = String(d.name || "").trim();
-        if (!name) { toast("Preencha o nome do financiamento."); return false; }
-        const amountNum = parseOptionalNumber(d.amountNum);
-        state.grants.push({
-          id: uid(),
-          ...d,
-          name,
-          amountNum,
-        });
-      },
+    $("#grant-cards")?.addEventListener("click", e => {
+      const id = e.target.closest("[data-edit-grant]")?.dataset.editGrant;
+      if (!id) return;
+      const g = (state.grants || []).find(x => x.id === id);
+      if (!g) return;
+      openModal({
+        title: "Editar financiamento",
+        fields: grantFields(),
+        values: g,
+        dirtyLists: ["grants"],
+        saveViews: ["recursos", "hoje", "campo"],
+        onSave: d => {
+          const name = String(d.name || "").trim();
+          if (!name) { toast("Preencha o nome do financiamento."); return false; }
+          const amountNum = parseOptionalNumber(d.amountNum);
+          Object.assign(g, d, {
+            name,
+            amountNum,
+            currency: amountNum !== "" ? (d.currency || "") : (d.currency || ""),
+          });
+          setTimeout(() => { try { refreshDynamicIsland(); } catch {} }, 0);
+        },
+        onDelete: () => {
+          state.grants = (state.grants || []).filter(x => x.id !== id);
+          setTimeout(() => { try { refreshDynamicIsland(); } catch {} }, 0);
+        },
+      });
     });
-  });
 
-  $("#cost-table")?.addEventListener("click", e => {
-    const id = e.target.closest("[data-edit-cost]")?.dataset.editCost;
-    if (!id) return;
-    const c = state.costs.find(x => x.id === id);
-    if (!c) return;
-    openModal({
-      title: "Editar item de custo",
-      fields: costFields(),
-      values: { ...c, bucket: c.bucket || inferCostBucket(c) },
-      dirtyLists: ["costs"],
-      saveViews: ["fund", "dash"],
-      onSave: d => {
-        const item = String(d.item || "").trim();
-        if (!item) { toast("Preencha a descrição do item de custo."); return false; }
-        c.item = item;
-        c.usd = Number(d.usd) || 0;
-        c.bucket = d.bucket || "";
-      },
-      onDelete: () => { state.costs = state.costs.filter(x => x.id !== id); },
+    $("#btn-add-grant")?.addEventListener("click", () => {
+      openModal({
+        title: "Novo financiamento",
+        fields: grantFields(),
+        values: { status: "planejado" },
+        dirtyLists: ["grants"],
+        saveViews: ["recursos", "hoje", "campo"],
+        onSave: d => {
+          const name = String(d.name || "").trim();
+          if (!name) { toast("Preencha o nome do financiamento."); return false; }
+          const amountNum = parseOptionalNumber(d.amountNum);
+          state.grants.push({
+            id: uid(),
+            ...d,
+            name,
+            amountNum,
+          });
+          setTimeout(() => { try { refreshDynamicIsland(); } catch {} }, 0);
+        },
+      });
     });
-  });
 
-  $("#btn-add-cost")?.addEventListener("click", () => {
-    openModal({
-      title: "Novo item de custo",
-      fields: costFields(),
-      dirtyLists: ["costs"],
-      saveViews: ["fund", "dash"],
-      onSave: d => {
-        const item = String(d.item || "").trim();
-        if (!item) { toast("Preencha a descrição do item de custo."); return false; }
-        state.costs.push({ id: uid(), item, usd: Number(d.usd) || 0, bucket: d.bucket || "" });
-      },
+    $("#cost-table")?.addEventListener("click", e => {
+      const id = e.target.closest("[data-edit-cost]")?.dataset.editCost;
+      if (!id) return;
+      const c = (state.costs || []).find(x => x.id === id);
+      if (!c) return;
+      openModal({
+        title: "Editar item de custo",
+        fields: costFields(),
+        values: { ...c, bucket: c.bucket || inferCostBucket(c) },
+        dirtyLists: ["costs"],
+        saveViews: ["recursos", "hoje"],
+        onSave: d => {
+          const item = String(d.item || "").trim();
+          if (!item) { toast("Preencha a descrição do item de custo."); return false; }
+          c.item = item;
+          c.usd = Number(d.usd) || 0;
+          c.bucket = d.bucket || "";
+        },
+        onDelete: () => { state.costs = (state.costs || []).filter(x => x.id !== id); },
+      });
     });
-  });
 
-  $("#btn-add-exp")?.addEventListener("click", () => openExpenseEditor(null));
+    $("#btn-add-cost")?.addEventListener("click", () => {
+      openModal({
+        title: "Novo item de custo",
+        fields: costFields(),
+        dirtyLists: ["costs"],
+        saveViews: ["recursos", "hoje"],
+        onSave: d => {
+          const item = String(d.item || "").trim();
+          if (!item) { toast("Preencha a descrição do item de custo."); return false; }
+          state.costs.push({ id: uid(), item, usd: Number(d.usd) || 0, bucket: d.bucket || "" });
+        },
+      });
+    });
 
-  $("#btn-csv-exp")?.addEventListener("click", () => {
-    exportExpensesCSV(state.expenses || [], "prestacao-de-contas");
-  });
+    $("#btn-add-exp")?.addEventListener("click", () => openExpenseEditor(null));
 
-  $("#exp-table")?.addEventListener("click", e => {
-    const id = e.target.closest("[data-edit-exp]")?.dataset.editExp;
-    if (!id) return;
-    const exp = (state.expenses || []).find(x => x && x.id === id);
-    if (exp) openExpenseEditor(exp);
-  });
+    $("#btn-csv-exp")?.addEventListener("click", () => {
+      exportExpensesCSV(state.expenses || [], "prestacao-de-contas");
+    });
+
+    $("#exp-table")?.addEventListener("click", e => {
+      const id = e.target.closest("[data-edit-exp]")?.dataset.editExp;
+      if (!id) return;
+      const exp = (state.expenses || []).find(x => x && x.id === id);
+      if (exp) openExpenseEditor(exp);
+    });
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("phd:fund-sub", e => {
+      const detail = e?.detail;
+      const raw = typeof detail === "string" ? detail : detail?.sub;
+      const targetSub = normalizeFundSub(raw);
+      if (targetSub) {
+        setFundSub(targetSub);
+      }
+    });
+  }
 }
-

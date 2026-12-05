@@ -1,6 +1,7 @@
 /* ================= módulo compartilhado: Dossiês de Sítios, Licenças, Planejador e Gastos =================
  * Mantém o grafo de imports estritamente acíclico: NÃO importa trip.js, mapa.js, fund.js nem dash.js.
  * Fornece modais e helpers compartilhados entre Campo & Viagens, Mapa, Financiamentos e Painel. */
+import { courseBusyMonths } from "../../data/academic-helpers.js";
 import {
   ACCESS_MODES,
   BIOGEOG_INTERFLUVES,
@@ -40,8 +41,10 @@ import {
 } from "../norm.js";
 import {
   collectionById,
+  dueCourseTasksState,
   dueCultures,
   dueHerbariumLoans,
+  dueMeetingActionsState,
   effectiveSiteStage,
   expensesForTrip,
   getUsdBrl,
@@ -58,14 +61,19 @@ import {
 import {
   $,
   capturarGPS,
+  closeDrawer,
   confirmDialog,
   icon,
+  isDrawerOpen,
   markDirty,
+  openDrawer,
   openModal,
+  refreshDynamicIsland,
   renderDirty,
   switchView,
   toast,
   tripTypeIcon,
+  updateDrawer,
 } from "../ui.js";
 import { setCollFilter, setCollSub } from "./coll.js";
 
@@ -529,6 +537,15 @@ export function buildAcademicBusyMonths(year) {
     }
   });
 
+  // 3. Disciplinas do doutorado (em_curso / planejada com blocksField === true)
+  const coursesMap = courseBusyMonths(state.courses || [], year);
+  coursesMap.forEach((labels, m) => {
+    const ym = `${year}-${String(m).padStart(2, "0")}`;
+    (Array.isArray(labels) ? labels : []).forEach(lbl => {
+      if (lbl) addReason(ym, lbl);
+    });
+  });
+
   return map;
 }
 
@@ -677,15 +694,144 @@ async function buscarCoordenadaNominatim() {
   }
 }
 
-/* ================= gerenciador único do #dossier-modal ================= */
+/* ================= gerenciador único do Side-Peek Drawer (#side-peek) ================= */
 
-let dossierInited = false;
+const CHECK_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`;
+const boundDossierDrawers = new WeakSet();
 let dossierCtx = null; // { mode: "site"|"trip", id, year?, tab? }
 
-function closeDossierModal() {
-  const dlg = $("#dossier-modal");
-  if (dlg && dlg.open) dlg.close();
+function ensureDossierDrawerStyles() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById("dossier-drawer-styles")) return;
+  const style = document.createElement("style");
+  style.id = "dossier-drawer-styles";
+  style.textContent = `
+:where(#side-peek-body > *) {
+  flex-shrink: 0;
+}
+:where(#side-peek .dossier-drawer-title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+:where(#side-peek .dossier-drawer-sub) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 4px;
+}
+:where(#side-peek .coords) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:where(#side-peek .dossier-seg) {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: visible;
+  width: 100%;
+  max-width: 100%;
+}
+:where(#side-peek .dossier-seg button) {
+  flex: 1 1 auto;
+  text-align: center;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+:where(#side-peek .dossier-sec-head .seg) {
+  width: auto;
+}
+:where(#side-peek:not(.is-wide) .month-strip) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+:where(#side-peek:not(.is-wide) .rate-grid) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:where(#side-peek:not(.is-wide) .dossier-kv) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:where(#side-peek .side-peek-foot .btn.left) {
+  margin-right: auto;
+}
+:where(#side-peek .sk-chk-native) {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+:where(#side-peek .checklist-item.sk-check),
+:where(#side-peek .checklist-item.sk-check-row) {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--grid);
+}
+:where(#side-peek .checklist-item.sk-check:first-of-type),
+:where(#side-peek .checklist-item.sk-check-row:first-of-type) {
+  border-top: 0;
+}
+:where(#side-peek .checklist-item.sk-check .sk-check-box),
+:where(#side-peek .checklist-item.sk-check-row .sk-check-box) {
+  margin-top: 2px;
+}
+:where(#side-peek .checklist-item.done .chk-txt) {
+  text-decoration: none;
+}
+:where(#side-peek .checklist-item .sk-check:focus-within .sk-check-box),
+:where(#side-peek .checklist-item.sk-check:focus-within .sk-check-box) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(#side-peek table.budget-tbl) {
+  min-width: 900px;
+}
+:where(#side-peek table.budget-tbl [data-bi-field="category"]) { min-width: 132px; }
+:where(#side-peek table.budget-tbl [data-bi-field="item"]) { min-width: 156px; }
+:where(#side-peek table.budget-tbl [data-bi-field="qty"]) { min-width: 58px; }
+:where(#side-peek table.budget-tbl [data-bi-field="unitCost"]) { min-width: 80px; }
+:where(#side-peek table.budget-tbl [data-bi-field="currency"]) { min-width: 86px; }
+:where(#side-peek table.budget-tbl [data-bi-field="fundingSource"]) { min-width: 136px; }
+:where(#side-peek table.budget-tbl [data-bi-field="notes"]) { min-width: 116px; }
+`;
+  document.head.appendChild(style);
+}
+
+function closeDossierDrawer() {
   dossierCtx = null;
+  closeDrawer();
+}
+
+function refreshActiveDossierDrawer(kind, targetId, { deleted = false } = {}) {
+  if (!dossierCtx || !isDrawerOpen()) return;
+
+  if (dossierCtx.mode === "site") {
+    if (kind === "site" && deleted && dossierCtx.id === targetId) {
+      closeDossierDrawer();
+      return;
+    }
+    if ((kind === "site" && dossierCtx.id === targetId) || kind === "permit" || kind === "trip") {
+      const site = siteById(dossierCtx.id);
+      if (site) renderSiteDossierDrawer(site, dossierCtx.year, { update: true });
+      else closeDossierDrawer();
+    }
+    return;
+  }
+
+  if (dossierCtx.mode === "trip") {
+    if (kind === "trip" && deleted && dossierCtx.id === targetId) {
+      closeDossierDrawer();
+      return;
+    }
+    if ((kind === "trip" && dossierCtx.id === targetId) || kind === "expense" || kind === "permit") {
+      const trip = (state.trips || []).find(t => t.id === dossierCtx.id);
+      if (trip) renderTripPlannerDrawer(trip, dossierCtx.tab, { update: true });
+      else closeDossierDrawer();
+    }
+  }
 }
 
 async function triggerFieldPdfDownload(btn, target, mode) {
@@ -711,22 +857,22 @@ async function triggerFieldPdfDownload(btn, target, mode) {
   }
 }
 
-function initDossierModal() {
-  if (dossierInited || typeof document === "undefined") return;
-  dossierInited = true;
-  const dlg = $("#dossier-modal");
-  if (!dlg) return;
+function bindDossierDrawerEvents() {
+  if (typeof document === "undefined") return;
+  const drawer = $("#side-peek");
+  if (!drawer || boundDossierDrawers.has(drawer)) return;
+  boundDossierDrawers.add(drawer);
 
-  dlg.addEventListener("close", () => { dossierCtx = null; });
+  drawer.addEventListener("click", e => {
+    if (!dossierCtx || !isDrawerOpen()) return;
 
-  dlg.addEventListener("click", e => {
     if (e.target.closest("[data-dossier-close]")) {
-      closeDossierModal();
+      closeDossierDrawer();
       return;
     }
 
     // ---- Ações do Dossiê de Sítio ----
-    if (dossierCtx?.mode === "site") {
+    if (dossierCtx.mode === "site") {
       const site = siteById(dossierCtx.id);
       if (!site) return;
 
@@ -738,16 +884,13 @@ function initDossierModal() {
           jurisdiction: site.jurisdiction || "",
           leadDays: pb?.leadDays || 30,
           agency: pb?.who?.split("+")[0]?.trim() || "",
-          _onAfterSave: () => { if (dossierCtx?.mode === "site" && dossierCtx.id === site.id) openSiteDossier(site.id); },
         });
         return;
       }
 
       const editPerm = e.target.closest("[data-site-edit-permit]");
       if (editPerm) {
-        openPermitEditor(editPerm.dataset.siteEditPermit, {
-          _onAfterSave: () => { if (dossierCtx?.mode === "site" && dossierCtx.id === site.id) openSiteDossier(site.id); },
-        });
+        openPermitEditor(editPerm.dataset.siteEditPermit);
         return;
       }
 
@@ -755,18 +898,18 @@ function initDossierModal() {
       if (saveRc) {
         const updated = readRateCardForm(site.rateCard || {});
         site.rateCard = updated;
-        save({ dirtyLists: ["sites"], views: ["trip", "mapa", "fund"] });
-        markDirty(["trip", "mapa", "fund"]);
+        save({ dirtyLists: ["sites"], views: ["campo", "trip", "mapa", "recursos", "fund"] });
+        markDirty(["campo", "trip", "mapa", "recursos", "fund"]);
         renderDirty();
         toast("Tabela de custos do sítio salva.");
-        openSiteDossier(site.id);
+        renderSiteDossierDrawer(site, dossierCtx.year, { update: true, keepRateCardOpen: true });
         return;
       }
 
       const yrBtn = e.target.closest("[data-site-year]");
       if (yrBtn) {
         dossierCtx.year = Number(yrBtn.dataset.siteYear) || dossierCtx.year;
-        renderSiteDossierContent(site, dossierCtx.year);
+        renderSiteDossierDrawer(site, dossierCtx.year, { update: true });
         return;
       }
 
@@ -774,7 +917,7 @@ function initDossierModal() {
       if (moCell) {
         const [y, m] = moCell.dataset.sitePlanMonth.split("-").map(Number);
         const startISO = `${y}-${String(m).padStart(2, "0")}-01`;
-        closeDossierModal();
+        closeDossierDrawer();
         openTripEditor(null, {
           title: `Expedição — ${site.name}`,
           type: "campo",
@@ -791,15 +934,12 @@ function initDossierModal() {
       }
 
       if (e.target.closest("[data-site-edit]")) {
-        openSiteEditor(site, {
-          onAfterSave: saved => openSiteDossier(saved.id),
-          onAfterDelete: () => closeDossierModal(),
-        });
+        openSiteEditor(site);
         return;
       }
 
       if (e.target.closest("[data-site-plan-trip]")) {
-        closeDossierModal();
+        closeDossierDrawer();
         openTripEditor(null, {
           title: `Expedição — ${site.name}`,
           type: "campo",
@@ -815,14 +955,14 @@ function initDossierModal() {
       }
 
       if (e.target.closest("[data-site-view-coll]")) {
-        closeDossierModal();
+        closeDossierDrawer();
         setCollSub("mine");
         setCollFilter({
           id: "site:" + site.id,
           rotulo: `Localidade ${site.name}`,
           fn: c => siteDe(c)?.s.id === site.id,
         });
-        switchView("coll");
+        switchView("acervo", { sub: "mine" });
         return;
       }
 
@@ -841,14 +981,14 @@ function initDossierModal() {
     }
 
     // ---- Ações do Planejador de Expedição ----
-    if (dossierCtx?.mode === "trip") {
+    if (dossierCtx.mode === "trip") {
       const trip = (state.trips || []).find(t => t.id === dossierCtx.id);
       if (!trip) return;
 
       const tabBtn = e.target.closest("[data-planner-tab]");
       if (tabBtn) {
         dossierCtx.tab = tabBtn.dataset.plannerTab;
-        renderTripPlannerContent(trip, dossierCtx.tab);
+        renderTripPlannerDrawer(trip, dossierCtx.tab, { update: true });
         return;
       }
 
@@ -859,10 +999,7 @@ function initDossierModal() {
       }
 
       if (e.target.closest("[data-planner-edit-trip]")) {
-        openTripEditor(trip, {
-          _onAfterSave: () => { if (dossierCtx?.mode === "trip" && dossierCtx.id === trip.id) renderTripPlannerContent(trip, dossierCtx.tab); },
-          _onAfterDelete: () => closeDossierModal(),
-        });
+        openTripEditor(trip);
         return;
       }
 
@@ -880,11 +1017,12 @@ function initDossierModal() {
         const team = Number(trip.teamSize) || site.rateCard.defaultTeam || 2;
         const raw = buildBudgetFromRateCard(site.rateCard, days, team, trip.grantId || site.defaultGrant || "");
         trip.budgetItems = normalizeRateCardBudgetItems(raw, inferTripBucket(trip));
-        save({ dirtyLists: ["trips"], views: ["trip", "fund", "dash"] });
-        markDirty(["trip", "fund", "dash"]);
+        save({ dirtyLists: ["trips"], views: ["campo", "trip", "recursos", "fund", "hoje", "dash"] });
+        markDirty(["campo", "trip", "recursos", "fund", "hoje", "dash"]);
         renderDirty();
+        refreshDynamicIsland();
         toast(`Orçamento gerado para ${site.name} (${days}d · ${team} pess.).`);
-        renderTripPlannerContent(trip, "orcamento");
+        renderTripPlannerDrawer(trip, "orcamento", { update: true });
         return;
       }
 
@@ -908,8 +1046,8 @@ function initDossierModal() {
           bucket,
           notes: "",
         });
-        save({ dirtyLists: ["trips"], views: ["trip", "fund", "dash"] });
-        renderTripPlannerContent(trip, "orcamento");
+        save({ dirtyLists: ["trips"], views: ["campo", "trip", "recursos", "fund", "hoje", "dash"] });
+        renderTripPlannerDrawer(trip, "orcamento", { update: true });
         return;
       }
 
@@ -918,10 +1056,11 @@ function initDossierModal() {
         const idx = Number(delBi.dataset.plannerDelBi);
         if (Array.isArray(trip.budgetItems) && idx >= 0 && idx < trip.budgetItems.length) {
           trip.budgetItems.splice(idx, 1);
-          save({ dirtyLists: ["trips"], views: ["trip", "fund", "dash"] });
-          markDirty(["trip", "fund", "dash"]);
+          save({ dirtyLists: ["trips"], views: ["campo", "trip", "recursos", "fund", "hoje", "dash"] });
+          markDirty(["campo", "trip", "recursos", "fund", "hoje", "dash"]);
           renderDirty();
-          renderTripPlannerContent(trip, "orcamento");
+          refreshDynamicIsland();
+          renderTripPlannerDrawer(trip, "orcamento", { update: true });
         }
         return;
       }
@@ -931,16 +1070,13 @@ function initDossierModal() {
           tripId: trip.id,
           bucket: inferTripBucket(trip),
           grantId: trip.grantId || "",
-          _onAfterSave: () => { if (dossierCtx?.mode === "trip" && dossierCtx.id === trip.id) renderTripPlannerContent(trip, "gastos"); },
         });
         return;
       }
 
       const editExp = e.target.closest("[data-planner-edit-exp]");
       if (editExp) {
-        openExpenseEditor(editExp.dataset.plannerEditExp, {
-          _onAfterSave: () => { if (dossierCtx?.mode === "trip" && dossierCtx.id === trip.id) renderTripPlannerContent(trip, "gastos"); },
-        });
+        openExpenseEditor(editExp.dataset.plannerEditExp);
         return;
       }
 
@@ -957,10 +1093,11 @@ function initDossierModal() {
         if (!txt) { toast("Escreva o item da checklist antes de adicionar."); return; }
         if (!Array.isArray(trip.checklistExtra)) trip.checklistExtra = [];
         trip.checklistExtra.push({ id: "x_" + uid(), phase: phaseEl?.value || "pre", text: txt });
-        save({ dirtyLists: ["trips"], views: ["trip", "dash"] });
-        markDirty(["trip", "dash"]);
+        save({ dirtyLists: ["trips"], views: ["campo", "trip", "hoje", "dash"] });
+        markDirty(["campo", "trip", "hoje", "dash"]);
         renderDirty();
-        renderTripPlannerContent(trip, "checklist");
+        refreshDynamicIsland();
+        renderTripPlannerDrawer(trip, "checklist", { update: true });
         return;
       }
 
@@ -969,30 +1106,41 @@ function initDossierModal() {
         const cid = delChk.dataset.plannerDelChk;
         trip.checklistExtra = (trip.checklistExtra || []).filter(x => x.id !== cid);
         trip.checklistDone = (trip.checklistDone || []).filter(id => id !== cid);
-        save({ dirtyLists: ["trips"], views: ["trip", "dash"] });
-        markDirty(["trip", "dash"]);
+        save({ dirtyLists: ["trips"], views: ["campo", "trip", "hoje", "dash"] });
+        markDirty(["campo", "trip", "hoje", "dash"]);
         renderDirty();
-        renderTripPlannerContent(trip, "checklist");
+        refreshDynamicIsland();
+        renderTripPlannerDrawer(trip, "checklist", { update: true });
         return;
       }
     }
   });
 
+  // Atalho Enter ao digitar novo item de checklist
+  drawer.addEventListener("keydown", e => {
+    if (!dossierCtx || !isDrawerOpen() || dossierCtx.mode !== "trip") return;
+    if (e.key === "Enter" && e.target?.id === "planner-chk-text") {
+      e.preventDefault();
+      drawer.querySelector("[data-planner-add-chk]")?.click();
+    }
+  });
+
   // Live preview do rateCard no dossiê e live cálculo dos itens de orçamento no planejador
-  dlg.addEventListener("input", e => {
-    if (dossierCtx?.mode === "site" && e.target.closest("#dossier-rate-form")) {
+  drawer.addEventListener("input", e => {
+    if (!dossierCtx || !isDrawerOpen()) return;
+    if (dossierCtx.mode === "site" && e.target.closest("#dossier-rate-form")) {
       const site = siteById(dossierCtx.id);
       if (site) updateRateCardPreview(readRateCardForm(site.rateCard || {}));
       return;
     }
-    if (dossierCtx?.mode === "trip" && e.target.closest("[data-bi-idx]")) {
+    if (dossierCtx.mode === "trip" && e.target.closest("[data-bi-idx]")) {
       const trip = (state.trips || []).find(t => t.id === dossierCtx.id);
       if (trip) handleBudgetInputChange(trip, e.target, false);
     }
   });
 
-  dlg.addEventListener("change", e => {
-    if (dossierCtx?.mode !== "trip") return;
+  drawer.addEventListener("change", e => {
+    if (!dossierCtx || !isDrawerOpen() || dossierCtx.mode !== "trip") return;
     const trip = (state.trips || []).find(t => t.id === dossierCtx.id);
     if (!trip) return;
 
@@ -1008,10 +1156,11 @@ function initDossierModal() {
       if (chk.checked) done.add(id);
       else done.delete(id);
       trip.checklistDone = [...done];
-      save({ dirtyLists: ["trips"], views: ["trip", "dash"] });
-      markDirty(["trip", "dash"]);
+      save({ dirtyLists: ["trips"], views: ["campo", "trip", "hoje", "dash"] });
+      markDirty(["campo", "trip", "hoje", "dash"]);
       renderDirty();
-      renderTripPlannerContent(trip, "checklist");
+      refreshDynamicIsland();
+      renderTripPlannerDrawer(trip, "checklist", { update: true });
     }
   });
 }
@@ -1066,7 +1215,7 @@ function updateRateCardPreview(rc) {
   }
 }
 
-function renderSiteDossierContent(site, year) {
+function buildSiteDossierDrawerPayload(site, year, { keepRateCardOpen = false } = {}) {
   const stageId = effectiveSiteStage(site);
   const stageObj = SITE_STAGES.find(s => s.id === stageId) || SITE_STAGES[1];
   const jurObj = JURISDICTIONS.find(j => j.id === site.jurisdiction);
@@ -1102,20 +1251,16 @@ function renderSiteDossierContent(site, year) {
 
   const contactsHtml = (Array.isArray(site.contacts) && site.contacts.length)
     ? site.contacts.map(c => `<div class="contact-item"><b>${esc(c.name || "Contato")}</b>${c.role ? ` <span class="coords">(${esc(c.role)})</span>` : ""}${c.info ? `<div>${esc(c.info)}</div>` : ""}</div>`).join("")
-    : `<div class="coords" style="white-space:normal">Nenhum contato registrado — clique em “Editar sítio” para adicionar.</div>`;
+    : `<div class="coords" style="white-space:normal">Nenhum contato registrado — clique em “Editar” para adicionar.</div>`;
 
-  // Header
-  $("#dossier-head").innerHTML = `
-    <div class="dossier-title-wrap">
-      <h3>${esc(site.name)}</h3>
-      <div class="sub">
-        <span class="badge"><i style="background:${stageObj.color}"></i>${esc(stageObj.label)}</span>
-        ${stats.totalHemi === 0 ? `<span class="score-pill" title="${esc(Object.values(score.breakdown).map(b => `${b.score}/${b.max}: ${b.reason}`).join(" | "))}">Prioridade ${score.total}/100</span>` : ""}
-        ${site.stateCountry ? `<span>${esc(site.stateCountry)}</span>` : ""}
-        ${ps ? `<span class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)} · raio ${+site.radius || SITE_RAIO_PADRAO} km</span>` : `<span class="coords" style="display:inline-flex; align-items:center; gap:4px; color:var(--ochre);">${icon("alert", { size: 12 })} sem coordenada</span>`}
-      </div>
-    </div>
-    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">${icon("x", { size: 15 })}</button>`;
+  const eyebrow = `Dossiê de Sítio · ${jurObj ? jurObj.shortLabel : "Sem jurisdição"}`;
+
+  const subtitleHTML = `<div class="dossier-drawer-sub">
+    <span class="badge"><i style="background:${stageObj.color}"></i>${esc(stageObj.label)}</span>
+    ${stats.totalHemi === 0 ? `<span class="score-pill" title="${esc(Object.values(score.breakdown).map(b => `${b.score}/${b.max}: ${b.reason}`).join(" | "))}">Prioridade ${score.total}/100</span>` : ""}
+    ${site.stateCountry ? `<span>${esc(site.stateCountry)}</span>` : ""}
+    ${ps ? `<span class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)} · raio ${+site.radius || SITE_RAIO_PADRAO} km</span>` : `<span class="coords" style="display:inline-flex; align-items:center; gap:4px; color:var(--ochre);">${icon("alert", { size: 12 })} sem coordenada</span>`}
+  </div>`;
 
   // Seção 2: Roteiro de autorização + licenças
   const playbookHtml = playbook ? `
@@ -1134,7 +1279,7 @@ function renderSiteDossierContent(site, year) {
       </div>
     </details>
     <div class="callout"><b>Obrigação pós-campo:</b> ${esc(playbook.postTripDuty)}</div>`
-    : `<div class="callout">Defina a <b>jurisdição</b> em “Editar sítio” para carregar automaticamente o roteiro de licenciamento (INPA/DISER, PDBFF, SEMA-AM, ICMBio, FUNAI/FOIRN ou Exterior).</div>`;
+    : `<div class="callout">Defina a <b>jurisdição</b> em “Editar” para carregar automaticamente o roteiro de licenciamento (INPA/DISER, PDBFF, SEMA-AM, ICMBio, FUNAI/FOIRN ou Exterior).</div>`;
 
   const permitsHtml = permits.length
     ? permits.map(p => {
@@ -1142,7 +1287,7 @@ function renderSiteDossierContent(site, year) {
       const valTxt = p.validFrom || p.validTo ? `${fmtDate(p.validFrom)} → ${fmtDate(p.validTo)}` : "sem vigência definida";
       return `<div class="contact-item" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span class="badge ${st.tone}"><i></i>${esc(st.label)}</span>
-        <b style="flex:1; min-width:160px;">${esc(p.title)}</b>
+        <b style="flex:1; min-width:140px;">${esc(p.title)}</b>
         ${p.allBrazil ? `<span class="tag-chip">Brasil inteiro</span>` : ""}
         ${p.protocolNo ? `<span class="coords">Prot. ${esc(p.protocolNo)}</span>` : ""}
         <span class="coords">${valTxt}</span>
@@ -1180,7 +1325,7 @@ function renderSiteDossierContent(site, year) {
     ? `<div class="tag-row"><span class="coords">Expedições vinculadas:</span>${linkedTrips.map(t => `<button type="button" class="tag-chip link-chip" data-open-trip-planner="${esc(t.id)}">${esc(t.title)} (${t.start ? fmtDate(t.start) : "sem data"})</button>`).join("")}</div>`
     : "";
 
-  $("#dossier-body").innerHTML = `
+  const bodyHTML = `
     <!-- 1. Acesso, Jurisdição & Ecologia -->
     <section class="dossier-sec">
       <div class="dossier-sec-head"><h4>1. Acesso, Jurisdição &amp; Ecologia</h4></div>
@@ -1202,7 +1347,7 @@ function renderSiteDossierContent(site, year) {
     <section class="dossier-sec">
       <div class="dossier-sec-head">
         <h4>2. Roteiro de Autorização (Permit Playbook)</h4>
-        <button type="button" class="btn primary sm" data-site-new-permit>+ Nova licença para este sítio</button>
+        <button type="button" class="btn primary sm" data-site-new-permit>+ Nova licença</button>
       </div>
       ${playbookHtml}
       <div style="display:flex; flex-direction:column; gap:6px;">
@@ -1212,7 +1357,7 @@ function renderSiteDossierContent(site, year) {
     </section>
 
     <!-- 3. Tabela de Custos Base (Rate Card) -->
-    <details class="calm-details" id="dossier-rate-details">
+    <details class="calm-details" id="dossier-rate-details"${keepRateCardOpen ? " open" : ""}>
       <summary style="flex-wrap:wrap;">
         <span>3. Tabela de Custos Base (Rate Card — R$)</span>
         <span class="coords" id="dossier-rate-summary" style="margin-left:auto; margin-right:6px;">${esc(simSummaryText)}</span>
@@ -1264,28 +1409,58 @@ function renderSiteDossierContent(site, year) {
     </section>
   `;
 
-  updateRateCardPreview(rc);
+  const footerHTML = `
+    <button type="button" class="btn ghost sm left" data-site-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
+    <button type="button" class="btn ghost sm" data-site-view-coll ${stats.totalAll ? "" : "disabled"}>Ver coletas${stats.totalAll ? ` (${stats.totalAll})` : ""}</button>
+    <button type="button" class="btn ghost sm" data-site-edit>Editar</button>
+    <button type="button" class="btn primary sm" data-site-plan-trip>+ Expedição</button>`;
 
-  // Footer
-  $("#dossier-foot").innerHTML = `
-    <button type="button" class="btn ghost left" data-dossier-close>Fechar</button>
-    <button type="button" class="btn ghost" data-site-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
-    <button type="button" class="btn ghost" data-site-view-coll ${stats.totalAll ? "" : "disabled"}>Ver coletas (${stats.totalAll})</button>
-    <button type="button" class="btn ghost" data-site-edit>Editar sítio</button>
-    <button type="button" class="btn primary" data-site-plan-trip>+ Planejar expedição aqui</button>`;
+  return {
+    eyebrow,
+    title: site.name || "Sítio de campo",
+    subtitleHTML,
+    bodyHTML,
+    footerHTML,
+    rc,
+  };
+}
+
+function renderSiteDossierDrawer(site, year, { update = false, keepRateCardOpen = false } = {}) {
+  ensureDossierDrawerStyles();
+  const payload = buildSiteDossierDrawerPayload(site, year, { keepRateCardOpen });
+  const ctx = update && dossierCtx?.mode === "site" && dossierCtx.id === site.id
+    ? dossierCtx
+    : { mode: "site", id: site.id, year };
+  ctx.year = year;
+  dossierCtx = ctx;
+
+  const opts = {
+    eyebrow: payload.eyebrow,
+    title: payload.title,
+    subtitleHTML: payload.subtitleHTML,
+    bodyHTML: payload.bodyHTML,
+    footerHTML: payload.footerHTML,
+    onMount: () => {
+      bindDossierDrawerEvents();
+      updateRateCardPreview(payload.rc);
+    },
+    onClose: () => {
+      if (dossierCtx === ctx) dossierCtx = null;
+    },
+  };
+
+  if (update && isDrawerOpen()) {
+    return updateDrawer(opts);
+  }
+  return openDrawer({ ...opts, wide: false });
 }
 
 export function openSiteDossier(siteId) {
   const site = typeof siteId === "string" ? siteById(siteId) : siteId;
   if (!site) { toast("Sítio não encontrado."); return; }
-  initDossierModal();
-  const dlg = $("#dossier-modal");
-  if (!dlg) return;
   const nowY = new Date().getFullYear();
   const year = Math.min(2030, Math.max(2026, nowY));
-  dossierCtx = { mode: "site", id: site.id, year };
-  renderSiteDossierContent(site, year);
-  if (!dlg.open) dlg.showModal();
+  return renderSiteDossierDrawer(site, year, { update: false });
 }
 
 /* ================= 2. openSiteEditor(siteOrDraft, opts?) ================= */
@@ -1493,6 +1668,8 @@ export function openSiteEditor(siteOrDraft = null, opts = {}) {
 
       if (typeof opts.onAfterSave === "function") {
         setTimeout(() => opts.onAfterSave(saved), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("site", saved.id), 0);
       }
     },
     onDelete: existing ? () => {
@@ -1511,6 +1688,8 @@ export function openSiteEditor(siteOrDraft = null, opts = {}) {
       });
       if (typeof opts.onAfterDelete === "function") {
         setTimeout(() => opts.onAfterDelete(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("site", existing.id, { deleted: true }), 0);
       }
     } : null,
   });
@@ -1635,6 +1814,8 @@ export function openPermitEditor(permit = null, defaults = {}) {
       }
       if (typeof defaults._onAfterSave === "function") {
         setTimeout(() => defaults._onAfterSave(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("permit", existing?.id || ""), 0);
       }
     },
     onDelete: existing ? () => {
@@ -1644,6 +1825,8 @@ export function openPermitEditor(permit = null, defaults = {}) {
       });
       if (typeof defaults._onAfterSave === "function") {
         setTimeout(() => defaults._onAfterSave(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("permit", existing.id, { deleted: true }), 0);
       }
     } : null,
   });
@@ -1798,11 +1981,13 @@ export function openTripEditor(trip = null, defaults = {}) {
         notes: String(d.notes || "").trim(),
       };
 
+      let savedTripId = existing?.id || "";
       if (existing) {
         Object.assign(existing, payload, state.sites.length ? { siteIdsManual: true } : {});
       } else {
+        savedTripId = uid();
         state.trips.push({
-          id: uid(),
+          id: savedTripId,
           sisbio: false,
           sisgen: false,
           checklistDone: [],
@@ -1814,12 +1999,16 @@ export function openTripEditor(trip = null, defaults = {}) {
 
       if (typeof defaults._onAfterSave === "function") {
         setTimeout(() => defaults._onAfterSave(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("trip", savedTripId), 0);
       }
     },
     onDelete: existing ? () => {
       state.trips = state.trips.filter(t => t.id !== existing.id);
       if (typeof defaults._onAfterDelete === "function") {
         setTimeout(() => defaults._onAfterDelete(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("trip", existing.id, { deleted: true }), 0);
       }
     } : null,
   });
@@ -1866,10 +2055,16 @@ function handleBudgetInputChange(trip, target, shouldSave) {
   }
   updatePlannerBudgetSummary(trip);
 
+  const tabBtn = $('#side-peek [data-planner-tab="orcamento"]');
+  if (tabBtn) {
+    tabBtn.textContent = `Orçamento Planejado (${fmtBrl(tripPlannedBrl(trip, usdBrl))})`;
+  }
+
   if (shouldSave) {
-    save({ dirtyLists: ["trips"], views: ["trip", "fund", "dash"] });
-    markDirty(["trip", "fund", "dash"]);
+    save({ dirtyLists: ["trips"], views: ["campo", "trip", "recursos", "fund", "hoje", "dash"] });
+    markDirty(["campo", "trip", "recursos", "fund", "hoje", "dash"]);
     renderDirty();
+    refreshDynamicIsland();
   }
 }
 
@@ -1900,7 +2095,7 @@ function updatePlannerBudgetSummary(trip) {
     ${srcPills ? `<div class="tag-row" style="margin-top:8px;"><span class="coords">Por fonte:</span>${srcPills}</div>` : ""}`;
 }
 
-function renderTripPlannerContent(trip, activeTab) {
+function buildTripPlannerDrawerPayload(trip, activeTab) {
   const usdBrl = getUsdBrl();
   const [stCls, stLbl] = TRIP_STATUS[trip.status] || ["", trip.status];
   const plannedBrl = tripPlannedBrl(trip, usdBrl);
@@ -1909,24 +2104,22 @@ function renderTripPlannerContent(trip, activeTab) {
   const chk = tripChecklistProgress(trip);
   const bucketObj = PROPOSAL_BUCKETS.find(b => b.id === inferTripBucket(trip));
   const linkedSitesWithRc = sitesDaViagem(trip).ids.map(siteById).filter(s => s && s.rateCard && Object.values(s.rateCard).some(v => typeof v === "number" && v > 0));
+  const typeLabel = TRIP_TYPES[trip.type] || trip.type || "Expedição";
 
-  $("#dossier-head").innerHTML = `
-    <div class="dossier-title-wrap">
-      <h3 style="display:flex; align-items:center; gap:8px;">${tripTypeIcon(trip.type, { size: 17 })}<span>${esc(trip.title)}</span></h3>
-      <div class="sub">
-        <span class="badge ${stCls}"><i></i>${esc(stLbl)}</span>
-        ${bucketObj ? `<span class="tag-chip">${esc(bucketObj.label)}</span>` : ""}
-        <span>${esc(trip.location || "Sem local")} · ${fmtDate(trip.start)}${trip.end ? " → " + fmtDate(trip.end) : ""}</span>
-        <span class="coords">${Number(trip.days) || 1}d · ${Number(trip.teamSize) || 1} pess.</span>
-      </div>
-    </div>
-    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">${icon("x", { size: 15 })}</button>`;
+  const eyebrow = `Planejamento · ${typeLabel}`;
+  const titleHTML = `<span class="dossier-drawer-title">${tripTypeIcon(trip.type, { size: 17 })}<span>${esc(trip.title || "Expedição")}</span></span>`;
+  const subtitleHTML = `<div class="dossier-drawer-sub">
+    <span class="badge ${stCls}"><i></i>${esc(stLbl)}</span>
+    ${bucketObj ? `<span class="tag-chip">${esc(bucketObj.label)}</span>` : ""}
+    <span>${esc(trip.location || "Sem local")} · ${fmtDate(trip.start)}${trip.end ? " → " + fmtDate(trip.end) : ""}</span>
+    <span class="coords">${Number(trip.days) || 1}d · ${Number(trip.teamSize) || 1} pess.</span>
+  </div>`;
 
   const tabBar = `
-    <div class="seg" role="tablist">
-      <button type="button" data-planner-tab="orcamento" class="${activeTab === "orcamento" ? "active" : ""}">Orçamento planejado (${fmtBrl(plannedBrl)})</button>
-      <button type="button" data-planner-tab="gastos" class="${activeTab === "gastos" ? "active" : ""}">Gastos reais (${tripExps.length})</button>
-      <button type="button" data-planner-tab="checklist" class="${activeTab === "checklist" ? "active" : ""}">Checklist (${chk.done}/${chk.total})</button>
+    <div class="seg dossier-seg" role="tablist" aria-label="Abas do planejamento da expedição">
+      <button type="button" role="tab" aria-selected="${activeTab === "orcamento" ? "true" : "false"}" data-planner-tab="orcamento" class="${activeTab === "orcamento" ? "active" : ""}">Orçamento Planejado (${fmtBrl(plannedBrl)})</button>
+      <button type="button" role="tab" aria-selected="${activeTab === "gastos" ? "true" : "false"}" data-planner-tab="gastos" class="${activeTab === "gastos" ? "active" : ""}">Gastos Reais (${tripExps.length})</button>
+      <button type="button" role="tab" aria-selected="${activeTab === "checklist" ? "true" : "false"}" data-planner-tab="checklist" class="${activeTab === "checklist" ? "active" : ""}">Checklist 3 Fases (${chk.done}/${chk.total})</button>
     </div>`;
 
   let bodyHtml = "";
@@ -1944,15 +2137,15 @@ function renderTripPlannerContent(trip, activeTab) {
       const hasSrc = srcOpts.some(o => o[0] === srcVal);
       const uCost = it.unitCost !== undefined && it.unitCost !== "" ? it.unitCost : (it.unitBrl ?? 0);
       return `<tr data-bi-idx="${idx}">
-        <td style="min-width:130px;"><select data-bi-field="category">${catOpts.map(c => `<option value="${esc(c.id)}" ${c.id === it.category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></td>
-        <td style="min-width:160px;"><input data-bi-field="item" value="${esc(it.item || it.label || "")}" placeholder="Descrição do item"></td>
-        <td style="width:62px;"><input data-bi-field="qty" inputmode="decimal" value="${esc(it.qty ?? 1)}"></td>
-        <td style="width:86px;"><input data-bi-field="unitCost" inputmode="decimal" value="${esc(uCost)}"></td>
-        <td style="width:68px;"><select data-bi-field="currency"><option value="BRL" ${cur === "BRL" ? "selected" : ""}>BRL</option><option value="USD" ${cur === "USD" ? "selected" : ""}>USD</option></select></td>
-        <td class="num" data-bi-total>${fmtBrl(b)}<div class="coords">${fmtUsd(u)}</div></td>
-        <td style="min-width:130px;"><select data-bi-field="fundingSource">${(!hasSrc && srcVal ? `<option value="${esc(srcVal)}" selected>${esc(srcVal)}</option>` : "")}${srcOpts.map(o => `<option value="${esc(o[0])}" ${o[0] === srcVal ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></td>
-        <td style="min-width:110px;"><input data-bi-field="notes" value="${esc(it.notes || "")}" placeholder="Obs."></td>
-        <td style="width:32px;"><button type="button" class="btn danger sm" data-planner-del-bi="${idx}" title="Remover item" aria-label="Remover item">${icon("x", { size: 12 })}</button></td>
+        <td style="min-width:138px;"><select data-bi-field="category">${catOpts.map(c => `<option value="${esc(c.id)}" ${c.id === it.category ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></td>
+        <td style="min-width:164px;"><input data-bi-field="item" value="${esc(it.item || it.label || "")}" placeholder="Descrição do item"></td>
+        <td style="min-width:66px;"><input data-bi-field="qty" inputmode="decimal" value="${esc(it.qty ?? 1)}"></td>
+        <td style="min-width:88px;"><input data-bi-field="unitCost" inputmode="decimal" value="${esc(uCost)}"></td>
+        <td style="min-width:94px;"><select data-bi-field="currency"><option value="BRL" ${cur === "BRL" ? "selected" : ""}>BRL</option><option value="USD" ${cur === "USD" ? "selected" : ""}>USD</option></select></td>
+        <td class="num" style="min-width:86px;" data-bi-total>${fmtBrl(b)}<div class="coords">${fmtUsd(u)}</div></td>
+        <td style="min-width:144px;"><select data-bi-field="fundingSource">${(!hasSrc && srcVal ? `<option value="${esc(srcVal)}" selected>${esc(srcVal)}</option>` : "")}${srcOpts.map(o => `<option value="${esc(o[0])}" ${o[0] === srcVal ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></td>
+        <td style="min-width:124px;"><input data-bi-field="notes" value="${esc(it.notes || "")}" placeholder="Obs."></td>
+        <td style="min-width:38px;"><button type="button" class="btn danger sm" data-planner-del-bi="${idx}" title="Remover item" aria-label="Remover item">${icon("x", { size: 12 })}</button></td>
       </tr>`;
     }).join("");
 
@@ -1961,7 +2154,7 @@ function renderTripPlannerContent(trip, activeTab) {
       <div id="planner-budget-summary"></div>
       <div class="tag-row" style="justify-content:space-between;">
         <div class="tag-row">
-          <button type="button" class="btn primary sm" style="white-space:normal; text-align:left;" data-planner-seed-rc ${linkedSitesWithRc.length ? "" : "disabled"} title="${linkedSitesWithRc.length ? `Usar tabela de custos de ${linkedSitesWithRc[0].name}` : "Vincule um sítio com tabela de custos em Editar expedição"}">${icon("spark", { size: 13 })} Gerar custos do sítio</button>
+          <button type="button" class="btn primary sm" style="white-space:normal; text-align:left;" data-planner-seed-rc ${linkedSitesWithRc.length ? "" : "disabled"} title="${linkedSitesWithRc.length ? `Usar tabela de custos de ${linkedSitesWithRc[0].name}` : "Vincule um sítio com tabela de custos em Editar viagem"}">${icon("spark", { size: 13 })} Gerar custos do sítio</button>
           <button type="button" class="btn ghost sm" data-planner-add-bi>+ Adicionar item</button>
         </div>
       </div>
@@ -2024,16 +2217,20 @@ function renderTripPlannerContent(trip, activeTab) {
         </div>
         ${tplItems.map(item => {
           const isDone = doneSet.has(item.id);
-          return `<label class="checklist-item ${isDone ? "done" : ""}">
-            <input type="checkbox" data-chk-id="${esc(item.id)}" ${isDone ? "checked" : ""}>
-            <span class="chk-txt"><span class="tag-chip" style="margin-right:6px;">${esc(item.tag)}</span>${esc(item.text)}</span>
+          return `<label class="checklist-item sk-check ${isDone ? "done is-checked" : ""}">
+            <input class="sk-chk-native" type="checkbox" data-chk-id="${esc(item.id)}" ${isDone ? "checked" : ""}>
+            <span class="sk-check-box" aria-hidden="true">${CHECK_SVG}</span>
+            <span class="chk-txt"><span class="tag-chip" style="margin-right:6px;">${esc(item.tag)}</span><span class="sk-strike">${esc(item.text)}</span></span>
           </label>`;
         }).join("")}
         ${exItems.map(item => {
           const isDone = doneSet.has(item.id);
-          return `<div class="checklist-item ${isDone ? "done" : ""}">
-            <input type="checkbox" data-chk-id="${esc(item.id)}" ${isDone ? "checked" : ""}>
-            <span class="chk-txt"><span class="tag-chip gap" style="margin-right:6px;">Extra</span>${esc(item.text)}</span>
+          return `<div class="checklist-item sk-check-row ${isDone ? "done is-checked" : ""}">
+            <label class="sk-check ${isDone ? "is-checked" : ""}" style="flex:1; min-width:0; align-items:flex-start;">
+              <input class="sk-chk-native" type="checkbox" data-chk-id="${esc(item.id)}" ${isDone ? "checked" : ""}>
+              <span class="sk-check-box" aria-hidden="true">${CHECK_SVG}</span>
+              <span class="chk-txt"><span class="tag-chip gap" style="margin-right:6px;">Extra</span><span class="sk-strike">${esc(item.text)}</span></span>
+            </label>
             <button type="button" class="btn danger sm" data-planner-del-chk="${esc(item.id)}" title="Remover item personalizado" aria-label="Remover item">${icon("x", { size: 12 })}</button>
           </div>`;
         }).join("")}
@@ -2053,13 +2250,49 @@ function renderTripPlannerContent(trip, activeTab) {
       </div>`;
   }
 
-  $("#dossier-body").innerHTML = `${tabBar}${bodyHtml}`;
-  if (activeTab === "orcamento") updatePlannerBudgetSummary(trip);
+  const footerHTML = `
+    <button type="button" class="btn ghost sm left" data-planner-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
+    <button type="button" class="btn ghost sm" data-planner-edit-trip>Editar viagem</button>
+    <button type="button" class="btn primary sm" data-close-drawer>Fechar</button>`;
 
-  $("#dossier-foot").innerHTML = `
-    <button type="button" class="btn ghost left" data-planner-edit-trip>Editar expedição</button>
-    <button type="button" class="btn ghost" data-planner-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
-    <button type="button" class="btn primary" data-dossier-close>Fechar</button>`;
+  return {
+    eyebrow,
+    titleHTML,
+    subtitleHTML,
+    bodyHTML: `${tabBar}${bodyHtml}`,
+    footerHTML,
+  };
+}
+
+function renderTripPlannerDrawer(trip, activeTab, { update = false } = {}) {
+  ensureDossierDrawerStyles();
+  const tab = ["orcamento", "gastos", "checklist"].includes(activeTab) ? activeTab : "orcamento";
+  const payload = buildTripPlannerDrawerPayload(trip, tab);
+  const ctx = update && dossierCtx?.mode === "trip" && dossierCtx.id === trip.id
+    ? dossierCtx
+    : { mode: "trip", id: trip.id, tab };
+  ctx.tab = tab;
+  dossierCtx = ctx;
+
+  const opts = {
+    eyebrow: payload.eyebrow,
+    titleHTML: payload.titleHTML,
+    subtitleHTML: payload.subtitleHTML,
+    bodyHTML: payload.bodyHTML,
+    footerHTML: payload.footerHTML,
+    onMount: () => {
+      bindDossierDrawerEvents();
+      if (tab === "orcamento") updatePlannerBudgetSummary(trip);
+    },
+    onClose: () => {
+      if (dossierCtx === ctx) dossierCtx = null;
+    },
+  };
+
+  if (update && isDrawerOpen()) {
+    return updateDrawer(opts);
+  }
+  return openDrawer({ ...opts, wide: true });
 }
 
 export function openTripPlanner(tripId, initialTab = "orcamento") {
@@ -2067,13 +2300,7 @@ export function openTripPlanner(tripId, initialTab = "orcamento") {
     ? (state.trips || []).find(t => t.id === tripId)
     : tripId;
   if (!trip) { toast("Expedição não encontrada."); return; }
-  initDossierModal();
-  const dlg = $("#dossier-modal");
-  if (!dlg) return;
-  const tab = ["orcamento", "gastos", "checklist"].includes(initialTab) ? initialTab : "orcamento";
-  dossierCtx = { mode: "trip", id: trip.id, tab };
-  renderTripPlannerContent(trip, tab);
-  if (!dlg.open) dlg.showModal();
+  return renderTripPlannerDrawer(trip, initialTab, { update: false });
 }
 
 /* ================= 6. openExpenseEditor(expense?, defaults?) ================= */
@@ -2163,12 +2390,16 @@ export function openExpenseEditor(expense = null, defaults = {}) {
       }
       if (typeof defaults._onAfterSave === "function") {
         setTimeout(() => defaults._onAfterSave(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("expense", existing?.id || ""), 0);
       }
     },
     onDelete: existing ? () => {
       state.expenses = state.expenses.filter(e => e.id !== existing.id);
       if (typeof defaults._onAfterSave === "function") {
         setTimeout(() => defaults._onAfterSave(), 0);
+      } else {
+        setTimeout(() => refreshActiveDossierDrawer("expense", existing.id, { deleted: true }), 0);
       }
     } : null,
   });
@@ -2234,10 +2465,11 @@ export function exportExpensesCSV(expenses = state.expenses, filenamePrefix = "p
 /* ================= 8. getActionQueue() ================= */
 
 /**
- * Inspeciona state.permits, state.trips, state.sites, state.grants, state.cultures e state.samples
- * e retorna fila ordenada de pendências acionáveis para o Painel ("Fila da semana") e KPI de Campo & Viagens.
+ * Inspeciona state.permits, state.trips, state.sites, state.grants, state.cultures,
+ * state.samples, state.courses e state.meetings e retorna fila ordenada de pendências
+ * acionáveis para o painel Hoje ("Fila da semana") e KPI de Campo.
  *
- * @returns {Array<{ severity: "err"|"warn"|"info", title: string, detail: string, dueISO: string, action: { view: string, subview?: string, id?: string, kind?: string } }>}
+ * @returns {Array<{ severity: "err"|"warn"|"info", title: string, detail: string, dueISO: string, tag?: string, action: { view: string, subview?: string, id?: string, kind?: string, taskId?: string, actionId?: string } }>}
  */
 export function getActionQueue(todayISO = hojeLocal()) {
   const alerts = [];
@@ -2256,6 +2488,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
           ? `Vence hoje (${fmtDate(p.reportDue)})`
           : `Vence em ${diff}d (${fmtDate(p.reportDue)})`,
       dueISO: p.reportDue,
+      tag: "Licença",
       action: { view: "trip", subview: "licencas", id: p.id, kind: "permit" },
     });
   });
@@ -2273,6 +2506,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         ? `Expirou em ${fmtDate(p.validTo)} — renovar antes da próxima saída`
         : `Validade até ${fmtDate(p.validTo)} (${diff}d restantes)`,
       dueISO: p.validTo,
+      tag: "Licença",
       action: { view: "trip", subview: "licencas", id: p.id, kind: "permit" },
     });
   });
@@ -2300,6 +2534,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         title: `Campo sem licença aprovada: ${t.title}`,
         detail: `Saída em ${daysToStart}d (${fmtDate(t.start)}) · ${summary.label}`,
         dueISO: t.start,
+        tag: "Campo",
         action: { view: "trip", subview: "expedicoes", id: t.id, kind: "trip" },
       });
     } else if (summary.pending) {
@@ -2309,6 +2544,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
           title: `Acompanhar licença: ${t.title}`,
           detail: `${summary.label} · saída em ${daysToStart}d (${fmtDate(t.start)})`,
           dueISO: t.start,
+          tag: "Licença",
           action: { view: "trip", subview: "licencas", id: t.id, kind: "trip" },
         });
       }
@@ -2320,6 +2556,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
           ? `Prazo (${maxLead}d antes) passou em ${fmtDate(dl.deadlineISO)} · saída ${fmtDate(t.start)}`
           : `Pedir até ${fmtDate(dl.deadlineISO)} (${dl.daysRemaining}d) · saída ${fmtDate(t.start)}`,
         dueISO: dl.deadlineISO,
+        tag: "Licença",
         action: { view: "trip", subview: "licencas", id: t.id, kind: "trip" },
       });
     }
@@ -2335,6 +2572,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
       title: `Prazo de fomento: ${g.name}`,
       detail: `${diff < 0 ? `Venceu há ${Math.abs(diff)}d` : diff === 0 ? "Vence hoje" : `Vence em ${diff}d`} (${fmtDate(g.deadline)})${g.agency ? ` · ${g.agency}` : ""}`,
       dueISO: g.deadline,
+      tag: "Fomento",
       action: { view: "fund", id: g.id, kind: "grant" },
     });
   });
@@ -2352,6 +2590,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         title: `Checagem BOD atrasada: ${code}`,
         detail: [parent?.code, `Sem ${info.week}/12`, `${info.daysSinceCheck}d sem checar`].filter(Boolean).join(" · "),
         dueISO: todayISO,
+        tag: "BOD",
         action: { view: "coll", subview: "cult", kind: "culture-check", id: c.id },
       });
     } else if (info.isActive && info.isDue && !info.isWeek12Prompt) {
@@ -2360,6 +2599,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         title: `Checar cultura hoje: ${code}`,
         detail: `Sem ${info.week}/12 · ${c.media || "PDA"}`,
         dueISO: todayISO,
+        tag: "BOD",
         action: { view: "coll", subview: "cult", kind: "culture-check", id: c.id },
       });
     }
@@ -2370,6 +2610,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         title: `Semana ${info.week}/12 na BOD: ${code}`,
         detail: "Decidir: arquivar ou tentar meio alternativo (SDEYA/TrePY/Grace's)",
         dueISO: todayISO,
+        tag: "BOD",
         action: { view: "coll", subview: "cult", kind: "culture", id: c.id },
       });
     }
@@ -2385,6 +2626,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
             ? "Vence hoje"
             : `Vence em ${dLeft}d`,
         dueISO: c.nextSubcultureDue || todayISO,
+        tag: "BOD",
         action: { view: "coll", subview: "cult", kind: "culture", id: c.id },
       });
     }
@@ -2399,6 +2641,7 @@ export function getActionQueue(todayISO = hojeLocal()) {
         title: `Empréstimo de herbário vencido: ${label}`,
         detail: [s.currentId, `venceu em ${fmtDate(s.loanReturnDate)}`].filter(Boolean).join(" · "),
         dueISO: s.loanReturnDate,
+        tag: "Herbário",
         action: { view: "coll", subview: "ext", kind: "sample", id: s.id },
       });
     } else {
@@ -2409,9 +2652,48 @@ export function getActionQueue(todayISO = hojeLocal()) {
           : `Devolução de empréstimo em ${s.daysLeft}d: ${label}`,
         detail: [s.currentId, `prazo ${fmtDate(s.loanReturnDate)}`].filter(Boolean).join(" · "),
         dueISO: s.loanReturnDate,
+        tag: "Herbário",
         action: { view: "coll", subview: "ext", kind: "sample", id: s.id },
       });
     }
+  });
+
+  // 7. Leituras, entregas, seminários e provas de disciplinas (próximos 14d ou atrasados)
+  dueCourseTasksState(14, todayISO).forEach(t => {
+    if (!t || !t.task) return;
+    alerts.push({
+      severity: t.overdue || t.daysLeft <= 2 ? "err" : t.daysLeft <= 7 ? "warn" : "info",
+      title: t.task.title,
+      detail: `${t.courseCode || t.courseName} · ${t.task.type}`,
+      dueISO: t.task.dueDate,
+      tag: "Disciplina",
+      action: {
+        view: "academico",
+        subview: "courses",
+        kind: "course-task",
+        id: t.courseId,
+        taskId: t.task.id,
+      },
+    });
+  });
+
+  // 8. Encaminhamentos de reuniões de orientação (JPMA & CEZ — próximos 14d ou atrasados)
+  dueMeetingActionsState(14, todayISO).forEach(a => {
+    if (!a || !a.action) return;
+    alerts.push({
+      severity: a.overdue || a.daysLeft <= 2 ? "err" : "warn",
+      title: a.action.text,
+      detail: a.meetingTitle ? `Orientação · ${a.meetingTitle}` : "Orientação",
+      dueISO: a.action.dueDate,
+      tag: "Orientação",
+      action: {
+        view: "academico",
+        subview: "meetings",
+        kind: "meeting-action",
+        id: a.meetingId,
+        actionId: a.action.id,
+      },
+    });
   });
 
   const sevRank = { err: 0, warn: 1, info: 2 };

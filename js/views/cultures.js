@@ -29,6 +29,7 @@ import {
   icon,
   markDirty,
   openModal,
+  refreshDynamicIsland,
   renderDirty,
   toast,
 } from "../ui.js";
@@ -642,8 +643,9 @@ function archiveCultureNoGrowth(cultId, containerEl) {
   });
   cult.phase = PHASE_ENCERRADA;
   syncParentCollection(cult.collectionId, cult.inpaFungosCode);
-  save({ dirtyLists: ["cultures", "collections"], views: ["coll", "dash"] });
-  markDirty(["coll", "dash"]);
+  save({ dirtyLists: ["cultures", "collections"], views: ["acervo", "hoje", "coll", "dash"] });
+  markDirty(["acervo", "hoje", "coll", "dash"]);
+  refreshDynamicIsland();
   toast("Cultura arquivada (sem crescimento)");
   if (containerEl) renderCultures(containerEl);
   else renderDirty();
@@ -838,7 +840,7 @@ export function openCultureEditor(cult = null, defaults = {}) {
     title: isEdit ? `Editar cultura · ${cult.code || ""}` : "Nova cultura viva",
     values,
     dirtyLists: ["cultures", "collections"],
-    saveViews: ["coll", "dash"],
+    saveViews: ["acervo", "hoje", "coll", "dash"],
     fields: [
       { key: "collectionId", label: "Espécime de origem (Minhas coletas)", type: "select", options: collectionOptions() },
       { key: "code", label: "Código da cultura", half: true },
@@ -932,6 +934,8 @@ export function openCultureEditor(cult = null, defaults = {}) {
 
       if (collId) syncParentCollection(collId, prevInpaCode);
       if (prevCollId && prevCollId !== collId) syncParentCollection(prevCollId, prevInpaCode);
+      refreshDynamicIsland();
+      setTimeout(() => refreshDynamicIsland(), 0);
       toast(isEdit ? "Cultura atualizada" : "Cultura registrada");
     },
     onDelete: isEdit
@@ -939,6 +943,8 @@ export function openCultureEditor(cult = null, defaults = {}) {
           const idx = (state.cultures || []).findIndex(c => c && c.id === cult.id);
           if (idx >= 0) state.cultures.splice(idx, 1);
           if (prevCollId) syncParentCollection(prevCollId, prevInpaCode);
+          refreshDynamicIsland();
+          setTimeout(() => refreshDynamicIsland(), 0);
           toast("Cultura excluída");
         }
       : undefined,
@@ -969,7 +975,7 @@ export function openCultureCheckModal(cultId) {
       n: "",
     },
     dirtyLists: ["cultures", "collections"],
-    saveViews: ["coll", "dash"],
+    saveViews: ["acervo", "hoje", "coll", "dash"],
     fields: [
       { key: "d", label: "Data da checagem", type: "date", half: true, required: true, default: today },
       { key: "s", label: "Status observado", type: "select", half: true, options: CULTURE_CHECK_STATUS.map(v => [v, v]) },
@@ -1035,6 +1041,8 @@ export function openCultureCheckModal(cultId) {
       if (cult.collectionId) {
         syncParentCollection(cult.collectionId, cult.inpaFungosCode);
       }
+      refreshDynamicIsland();
+      setTimeout(() => refreshDynamicIsland(), 0);
       toast("Checagem registrada");
     },
   });

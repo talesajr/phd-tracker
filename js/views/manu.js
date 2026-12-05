@@ -20,10 +20,13 @@ import {
 } from "../state.js";
 import {
   $,
+  animateNumbers,
+  bindHoverExpand,
   markDirty,
   openModal,
   registerView,
   renderDirty,
+  renderRollingNumber,
   toast,
 } from "../ui.js";
 import {
@@ -38,10 +41,17 @@ import {
 
 const PREF_MANU_SUB = "phd-manu-sub";
 const VALID_SUBS = new Set(["manu", "checklist", "taxa"]);
+const SUB_ALIASES = {
+  manu: "manu",
+  manuscritos: "manu",
+  checklist: "checklist",
+  taxa: "taxa",
+  taxons: "taxa",
+};
 const OA_BY_ID = Object.fromEntries(OA_STRATEGIES.map(o => [o.id, o]));
 
 const SUB_HINTS = {
-  manu: "Arraste a barra para atualizar o progresso; o estágio salva automaticamente.",
+  manu: "Passe o cursor ou clique num painel para expandir; arraste a barra para atualizar o progresso.",
   checklist: "40 espécies descritas de Ophiocordyceps em Hemiptera (Apêndice 1). Clique numa linha para anotar tipo, GenBank e datasets.",
   taxa: "Espécies candidatas (sp. nov.) e táxons focais — concordância integrativa, prontidão ICN/MycoBank e morfometria ImageJ2.",
 };
@@ -52,11 +62,20 @@ let manuSub = (() => {
 })();
 
 let fossilsOpen = false;
+let activeHxIdx = 0;
+const progDebounceTimers = new Map();
+const PROG_DEBOUNCE_MS = 240;
+
+function normalizeManuSub(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  return SUB_ALIASES[key] || null;
+}
 
 export function setManuSub(sub) {
-  if (!VALID_SUBS.has(sub)) return;
-  manuSub = sub;
-  lsSet(PREF_MANU_SUB, sub);
+  const normalized = normalizeManuSub(sub);
+  if (!normalized || !VALID_SUBS.has(normalized)) return;
+  manuSub = normalized;
+  lsSet(PREF_MANU_SUB, normalized);
 }
 
 export function manuFields() {
@@ -262,11 +281,114 @@ function oaBadgeHtml(m) {
   return `<span class="badge oa-badge ${oa.tone}" title="${esc(oa.label + " — " + oa.costNote)}"><i></i>${esc(txt)}</span>`;
 }
 
+function shortManuscriptLabel(m, idx) {
+  const kind = resolveManuscriptKind(m);
+  if (kind === "ms1") return "MS 1 · Taxonomia";
+  if (kind === "ms2") return "MS 2 · Filogenômica";
+  if (kind === "ms3") return "MS 3 · Cofilogenia";
+  const raw = String(m?.title || "").trim().replace(/^MS\s*\d+\s*[:·—–-]\s*/i, "");
+  const short = raw.length > 20 ? raw.slice(0, 19).trimEnd() + "…" : raw;
+  return short ? `MS ${idx + 1} · ${short}` : `MS ${idx + 1}`;
+}
+
+function renderManuHoverPanel(m, idx, isActive, cophStats, fossilDone, ckStats) {
+  const num = String(idx + 1).padStart(2, "0");
+  const shortLabel = shortManuscriptLabel(m, idx);
+  const oaHtml = oaBadgeHtml(m);
+  const metricsHtml = renderDeliverableMetrics(m, cophStats, fossilDone, ckStats);
+  const pct = Number(m.progress ?? 0);
+  const pctTone = pct >= 100 ? " b-good" : pct > 0 ? " b-blue" : "";
+
+  return `
+    <article class="hx-panel${isActive ? " is-active" : ""}" data-manu-id="${esc(m.id)}" tabindex="0">
+      <div class="hx-collapsed">
+        <span class="code-mono" style="font-size:12px; font-weight:700; color:var(--muted);">${num}</span>
+        <span class="hx-vertical-title">${esc(shortLabel)}</span>
+        <span class="badge${pctTone}" data-hx-pct style="font-family:var(--font-mono); font-variant-numeric:tabular-nums;">${pct}%</span>
+      </div>
+      <div class="hx-body">
+        <div style="display:flex; flex-direction:column; gap:10px; min-width:0;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;">
+              <span class="code-mono" style="font-size:11.5px; font-weight:700; color:var(--accent-deep);">${num} · ${esc(shortLabel)}</span>
+              ${oaHtml}
+            </div>
+            <span class="code-mono" style="font-size:14px; font-weight:700; color:var(--ink-1);">${renderRollingNumber(`${pct}%`, { cls: "hx-pct-roll", key: `manu-pct-${m.id}` }).replace("<span ", '<span data-hx-roll-pct ')}</span>
+          </div>
+          <h4 style="margin:0; font-size:16px; font-weight:650; line-height:1.35; color:var(--ink-1); overflow-wrap:anywhere;">${esc(m.title)}</h4>
+          <div class="meta" style="font-size:12.5px; color:var(--ink-2); overflow-wrap:anywhere;">
+            <b>${esc(m.period || "Período não definido")}</b>${m.journals ? ` · ${esc(m.journals)}` : ""}
+          </div>
+          ${metricsHtml}
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px; min-width:0;">
+          <div class="pbar" style="height:4px;"><i style="width:${pct}%"></i></div>
+          <div class="prog-row">
+            <select class="stage-select" data-stage="${esc(m.id)}" aria-label="Estágio do manuscrito">
+              ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
+            </select>
+            <input type="range" min="0" max="100" step="5" value="${pct}" data-prog="${esc(m.id)}" aria-label="Progresso percentual">
+            <span class="pct">${pct}%</span>
+          </div>
+          ${m.notes ? `<details class="inline-disclosure"><summary>Escopo e notas</summary><div class="inline-disclosure-body">${esc(m.notes)}</div></details>` : ""}
+          <div class="foot" style="display:flex; justify-content:flex-end; padding-top:4px; margin-top:0; border-top:0;">
+            <button type="button" class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button>
+          </div>
+        </div>
+      </div>
+    </article>`;
+}
+
+function renderManuFallbackCard(m, cophStats, fossilDone, ckStats) {
+  const oaHtml = oaBadgeHtml(m);
+  const metricsHtml = renderDeliverableMetrics(m, cophStats, fossilDone, ckStats);
+  const pct = Number(m.progress ?? 0);
+  return `<div class="card ecard">
+    <div class="top">
+      <h4>${esc(m.title)}</h4>
+      ${oaHtml}
+    </div>
+    <div class="meta">
+      <b>${esc(m.period || "Período não definido")}</b>${m.journals ? ` · ${esc(m.journals)}` : ""}
+    </div>
+    ${metricsHtml}
+    <div class="pbar" style="height:3px;"><i style="width:${pct}%"></i></div>
+    <div class="prog-row">
+      <select class="stage-select" data-stage="${esc(m.id)}" aria-label="Estágio do manuscrito">
+        ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
+      </select>
+      <input type="range" min="0" max="100" step="5" value="${pct}" data-prog="${esc(m.id)}" aria-label="Progresso percentual">
+      <span class="pct">${pct}%</span>
+    </div>
+    ${m.notes ? `<details class="inline-disclosure"><summary>Escopo e notas</summary><div class="inline-disclosure-body">${esc(m.notes)}</div></details>` : ""}
+    <div class="foot"><button type="button" class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button></div>
+  </div>`;
+}
+
+function syncProgressVisuals(card, val) {
+  if (!card) return;
+  const pctEl = card.querySelector(".pct");
+  const barEl = card.querySelector(".pbar > i");
+  const hxPct = card.querySelector("[data-hx-pct]");
+  const rollEl = card.querySelector("[data-hx-roll-pct]");
+  if (pctEl) pctEl.textContent = val + "%";
+  if (barEl) barEl.style.width = val + "%";
+  if (hxPct) {
+    hxPct.textContent = val + "%";
+    hxPct.className = `badge${val >= 100 ? " b-good" : val > 0 ? " b-blue" : ""}`;
+  }
+  if (rollEl) {
+    rollEl.dataset.rollVal = val + "%";
+    animateNumbers(rollEl);
+  }
+}
+
 export function renderManuCards() {
   const wrap = $("#manu-cards");
   if (!wrap) return;
-  const list = state.manuscripts || [];
+  const list = (state.manuscripts || []).filter(Boolean);
   if (!list.length) {
+    wrap.classList.add("grid", "cols-2");
     wrap.innerHTML = `<div class="card empty" style="grid-column:1 / -1; display:flex; flex-direction:column; align-items:center; gap:10px;">
       <div>Nenhum manuscrito cadastrado ainda.</div>
       <button type="button" class="btn ghost sm" data-load-ms-inline>Carregar MS 1–3 do projeto</button>
@@ -278,31 +400,28 @@ export function renderManuCards() {
   const fossilDone = countReadyFossils();
   const ckStats = getChecklistStats();
 
-  wrap.innerHTML = list.map(m => {
-    const oaHtml = oaBadgeHtml(m);
-    const metricsHtml = renderDeliverableMetrics(m, cophStats, fossilDone, ckStats);
-    const pct = m.progress ?? 0;
-    return `<div class="card ecard">
-      <div class="top">
-        <h4>${esc(m.title)}</h4>
-        ${oaHtml}
-      </div>
-      <div class="meta">
-        <b>${esc(m.period || "Período não definido")}</b>${m.journals ? ` · ${esc(m.journals)}` : ""}
-      </div>
-      ${metricsHtml}
-      <div class="pbar" style="height:3px;"><i style="width:${pct}%"></i></div>
-      <div class="prog-row">
-        <select class="stage-select" data-stage="${esc(m.id)}" aria-label="Estágio do manuscrito">
-          ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
-        </select>
-        <input type="range" min="0" max="100" step="5" value="${pct}" data-prog="${esc(m.id)}" aria-label="Progresso percentual">
-        <span class="pct">${pct}%</span>
-      </div>
-      ${m.notes ? `<details class="inline-disclosure"><summary>Escopo e notas</summary><div class="inline-disclosure-body">${esc(m.notes)}</div></details>` : ""}
-      <div class="foot"><button type="button" class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button></div>
-    </div>`;
-  }).join("");
+  // Skiper Hover-Expand Panels para 2..4 manuscritos; fallback limpo para .ecard grid quando 1 ou >= 5
+  const useHoverDeck = list.length >= 2 && list.length <= 4;
+  if (useHoverDeck) {
+    if (activeHxIdx < 0 || activeHxIdx >= list.length) activeHxIdx = 0;
+    wrap.classList.remove("grid", "cols-2");
+    wrap.innerHTML = `
+      <div class="hx-deck" data-manu-hx-deck>
+        ${list.map((m, idx) => renderManuHoverPanel(m, idx, idx === activeHxIdx, cophStats, fossilDone, ckStats)).join("")}
+      </div>`;
+    const deck = wrap.querySelector("[data-manu-hx-deck]");
+    if (deck) {
+      bindHoverExpand(deck, {
+        activeIndex: activeHxIdx,
+        onActivate: (_panel, idx) => { activeHxIdx = idx; },
+      });
+      animateNumbers(deck);
+    }
+    return;
+  }
+
+  wrap.classList.add("grid", "cols-2");
+  wrap.innerHTML = list.map(m => renderManuFallbackCard(m, cophStats, fossilDone, ckStats)).join("");
 }
 
 /* ================= Carregamento idempotente de MS 1–3 ================= */
@@ -348,8 +467,8 @@ export function loadProposalManuscripts() {
     return 0;
   }
 
-  save({ dirtyLists: ["manuscripts"], views: ["manu", "dash"] });
-  markDirty(["manu", "dash"]);
+  save({ dirtyLists: ["manuscripts"], views: ["pesquisa", "hoje", "manu", "dash"] });
+  markDirty(["pesquisa", "hoje", "manu", "dash"]);
   renderDirty();
   toast(`${added} ${added === 1 ? "manuscrito do projeto carregado" : "manuscritos do projeto carregados"} (MS 1–3).`);
   return added;
@@ -361,7 +480,9 @@ export function renderManu() {
   const seg = $("#manu-seg");
   if (seg) {
     seg.querySelectorAll("button[data-sub]").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.sub === manuSub);
+      const active = btn.dataset.sub === manuSub;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
     });
   }
 
@@ -396,13 +517,14 @@ let inited = false;
 export function initManu() {
   if (inited) return;
   inited = true;
+  registerView("pesquisa", renderManu);
   registerView("manu", renderManu);
 
   $("#manu-seg")?.addEventListener("click", e => {
     const btn = e.target.closest("button[data-sub]");
     if (!btn) return;
-    const sub = btn.dataset.sub;
-    if (!VALID_SUBS.has(sub) || sub === manuSub) return;
+    const sub = normalizeManuSub(btn.dataset.sub);
+    if (!sub || !VALID_SUBS.has(sub) || sub === manuSub) return;
     setManuSub(sub);
     renderManu();
   });
@@ -421,36 +543,47 @@ export function initManu() {
     const fid = e.target?.dataset?.fossilId;
     if (!fid) return;
     const next = { ...getFossilCalibMap(), [fid]: Boolean(e.target.checked) };
-    setSetting("fossilCalib", next, { views: ["manu"] });
+    setSetting("fossilCalib", next, { views: ["pesquisa", "manu"] });
     renderFossils();
     renderManuCards();
   });
 
   $("#manu-cards")?.addEventListener("input", e => {
-    if (e.target.dataset.prog) {
-      const val = Number(e.target.value);
-      const card = e.target.closest(".ecard");
-      if (card) {
-        const pctEl = card.querySelector(".pct");
-        const barEl = card.querySelector(".pbar > i");
-        if (pctEl) pctEl.textContent = val + "%";
-        if (barEl) barEl.style.width = val + "%";
-      }
-    }
+    const id = e.target?.dataset?.prog;
+    if (!id) return;
+    const val = Number(e.target.value);
+    syncProgressVisuals(e.target.closest(".hx-panel, .ecard"), val);
+    const m = state.manuscripts.find(x => x && x.id === id);
+    if (!m) return;
+    m.progress = val;
+    const prevTimer = progDebounceTimers.get(id);
+    if (prevTimer) clearTimeout(prevTimer);
+    progDebounceTimers.set(id, setTimeout(() => {
+      progDebounceTimers.delete(id);
+      save({ dirtyLists: ["manuscripts"], views: ["hoje", "dash"] });
+    }, PROG_DEBOUNCE_MS));
   });
 
   $("#manu-cards")?.addEventListener("change", e => {
     if (e.target.dataset.prog) {
-      const m = state.manuscripts.find(x => x.id === e.target.dataset.prog);
+      const id = e.target.dataset.prog;
+      const pending = progDebounceTimers.get(id);
+      if (pending) {
+        clearTimeout(pending);
+        progDebounceTimers.delete(id);
+      }
+      const val = Number(e.target.value);
+      syncProgressVisuals(e.target.closest(".hx-panel, .ecard"), val);
+      const m = state.manuscripts.find(x => x && x.id === id);
       if (m) {
-        m.progress = Number(e.target.value);
-        save({ dirtyLists: ["manuscripts"], views: ["dash"] });
+        m.progress = val;
+        save({ dirtyLists: ["manuscripts"], views: ["hoje", "dash"] });
       }
     } else if (e.target.dataset.stage) {
-      const m = state.manuscripts.find(x => x.id === e.target.dataset.stage);
+      const m = state.manuscripts.find(x => x && x.id === e.target.dataset.stage);
       if (m) {
         m.stage = e.target.value;
-        save({ dirtyLists: ["manuscripts"], views: ["dash"] });
+        save({ dirtyLists: ["manuscripts"], views: ["hoje", "dash"] });
       }
     }
   });
@@ -462,14 +595,14 @@ export function initManu() {
     }
     const id = e.target.closest("[data-edit-manu]")?.dataset.editManu;
     if (!id) return;
-    const m = state.manuscripts.find(x => x.id === id);
+    const m = state.manuscripts.find(x => x && x.id === id);
     if (!m) return;
     openModal({
       title: "Editar manuscrito",
       fields: manuFields(),
       values: m,
       dirtyLists: ["manuscripts"],
-      saveViews: ["manu", "dash"],
+      saveViews: ["pesquisa", "hoje", "manu", "dash"],
       onSave: d => {
         const title = String(d.title || "").trim();
         if (!title) { toast("Preencha o título do manuscrito."); return false; }
@@ -484,7 +617,7 @@ export function initManu() {
       title: "Novo manuscrito",
       fields: manuFields(),
       dirtyLists: ["manuscripts"],
-      saveViews: ["manu", "dash"],
+      saveViews: ["pesquisa", "hoje", "manu", "dash"],
       onSave: d => {
         const title = String(d.title || "").trim();
         if (!title) { toast("Preencha o título do manuscrito."); return false; }
@@ -495,10 +628,11 @@ export function initManu() {
 
   if (typeof window !== "undefined") {
     window.addEventListener("phd:manu-sub", e => {
-      const sub = typeof e?.detail === "string" ? e.detail : e?.detail?.sub;
-      if (VALID_SUBS.has(sub)) {
+      const raw = typeof e?.detail === "string" ? e.detail : e?.detail?.sub;
+      const sub = normalizeManuSub(raw);
+      if (sub && VALID_SUBS.has(sub)) {
         setManuSub(sub);
-        markDirty("manu");
+        markDirty(["pesquisa", "manu"]);
         renderManu();
       }
     });

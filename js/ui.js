@@ -1,13 +1,124 @@
-/* ================= interface, modais, avisos, tema e roteamento ================= */
-import { PREF_THEME, VIEWS } from "./config.js";
+/* ================= interface, modais, avisos, tema, rail e roteamento ================= */
+import { LEGACY_VIEW_MAP, PREF_RAIL_COLLAPSED, PREF_THEME, VIEWS } from "./config.js";
+import { closeDrawer, isDrawerOpen, openDrawer, updateDrawer } from "./drawer.js";
 import { icon, tripTypeIcon } from "./icons.js";
 import { esc } from "./norm.js";
+import {
+  animateNumbers,
+  bindHoverExpand,
+  morphThemeIconHTML,
+  refreshDynamicIsland,
+  renderRollingNumber,
+  toggleThemeRadial,
+} from "./skiper.js";
 import { lsGet, lsSet, mapaAprendido, onSave, save } from "./state.js";
 
 export { icon, tripTypeIcon };
+export { openDrawer, updateDrawer, closeDrawer, isDrawerOpen };
+export { renderRollingNumber, animateNumbers, bindHoverExpand, refreshDynamicIsland };
 
 export const $ = sel => document.querySelector(sel);
 export const $$ = sel => document.querySelectorAll(sel);
+
+/* ================= metadados dos 6 pilares & mapas de compatibilidade ================= */
+
+const PILLAR_META = {
+  hoje: { title: "Hoje", sub: "Foco PPG-BOT & Campo" },
+  academico: { title: "Acadêmico", sub: "Disciplinas 36 cr., Cronograma & Orientação" },
+  acervo: { title: "Acervo", sub: "Coletas, Incubadora BOD 25 °C & Herbários" },
+  campo: { title: "Campo", sub: "Expedições, Sítios & Licenças, Sazonalidade & Mapa" },
+  pesquisa: { title: "Pesquisa", sub: "Manuscritos MS 1–3, Checklist 40 & Táxons" },
+  recursos: { title: "Recursos", sub: "Financiamentos, Custos & Prestação de Contas" },
+};
+
+const MORE_SHEET_VIEWS = new Set(["academico", "pesquisa", "recursos"]);
+
+const LEGACY_REDIRECT_SUBS = {
+  cron: "cron",
+  mapa: "mapa",
+};
+
+const SUB_EVENT_BY_VIEW = {
+  academico: "phd:acad-sub",
+  acervo: "phd:coll-sub",
+  campo: "phd:trip-sub",
+  pesquisa: "phd:manu-sub",
+  recursos: "phd:fund-sub",
+};
+
+const SUB_ALIAS_MAP = {
+  academico: {
+    courses: "courses",
+    cursos: "courses",
+    disciplinas: "courses",
+    cron: "cron",
+    cronograma: "cron",
+    meetings: "meetings",
+    orientacao: "meetings",
+    reunioes: "meetings",
+  },
+  acervo: {
+    mine: "mine",
+    coletas: "mine",
+    cult: "cult",
+    bod: "cult",
+    culturas: "cult",
+    ext: "ext",
+    herbarios: "ext",
+  },
+  campo: {
+    expedicoes: "expedicoes",
+    locais: "locais",
+    sitios: "locais",
+    licencas: "licencas",
+    quando: "quando",
+    mapa: "mapa",
+  },
+  pesquisa: {
+    manu: "manu",
+    manuscritos: "manu",
+    checklist: "checklist",
+    taxa: "taxa",
+    taxons: "taxa",
+  },
+  recursos: {
+    grants: "grants",
+    financiamentos: "grants",
+    orcamento: "orcamento",
+    expenses: "orcamento",
+    prestacao: "orcamento",
+  },
+};
+
+/* Fallback para views registradas com nomes legados antes da migração completa dos 6 pilares. */
+const CANONICAL_FALLBACK_KEYS = {
+  hoje: ["dash"],
+  academico: ["cron"],
+  acervo: ["coll"],
+  campo: ["trip", "mapa"],
+  pesquisa: ["manu"],
+  recursos: ["fund"],
+};
+
+function normalizeSubForView(view, sub) {
+  if (!sub) return null;
+  const key = String(sub).trim().toLowerCase();
+  return SUB_ALIAS_MAP[view]?.[key] || key;
+}
+
+function resolveViewTarget(rawName, explicitSub = null) {
+  const raw = String(rawName || "").trim();
+  let view = raw;
+  let sub = explicitSub || null;
+  if (LEGACY_VIEW_MAP[raw]) {
+    view = LEGACY_VIEW_MAP[raw].view;
+    if (!sub && LEGACY_REDIRECT_SUBS[raw]) {
+      sub = LEGACY_REDIRECT_SUBS[raw];
+    }
+  }
+  if (!VIEWS.has(view)) view = "hoje";
+  return { view, sub: normalizeSubForView(view, sub) };
+}
 
 /* ================= confirmação e avisos ================= */
 
@@ -85,45 +196,51 @@ export function hideNotice(id = "default") {
   renderNotices();
 }
 
-/* ================= tema ================= */
+/* ================= tema (Paper-Light padrão + Obsidian-Dark radial reveal) ================= */
 
 function resolveActiveTheme() {
   if (typeof document === "undefined") return "light";
   const explicit = document.documentElement?.dataset?.theme;
   if (explicit === "dark" || explicit === "light") return explicit;
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    try {
-      if (window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
-    } catch {}
-  }
-  try {
-    const cs = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement).colorScheme : "";
-    if (cs && cs.includes("dark")) return "dark";
-  } catch {}
-  return "light";
+  const saved = lsGet(PREF_THEME);
+  return saved === "dark" ? "dark" : "light";
 }
 
 function syncThemeButton(tema) {
   if (typeof document === "undefined") return;
   const btn = $("#btn-theme");
-  if (!btn) return;
   const dark = tema === "dark";
-  btn.innerHTML = icon(dark ? "sun" : "moon", { size: 15 });
   const label = dark ? "Mudar para tema claro" : "Mudar para tema escuro";
-  btn.title = label;
-  if (typeof btn.setAttribute === "function") btn.setAttribute("aria-label", label);
+  if (btn) {
+    btn.innerHTML = morphThemeIconHTML(dark, { size: 16 });
+    btn.dataset.themeIcon = dark ? "dark" : "light";
+    btn.title = label;
+    if (typeof btn.setAttribute === "function") btn.setAttribute("aria-label", label);
+  }
+  const mobileThemeTile = document.querySelector('#mobile-more-sheet [data-more-action="theme"]');
+  if (mobileThemeTile) {
+    mobileThemeTile.innerHTML = `${icon(dark ? "sun" : "moon", { size: 18 })}<span>${dark ? "Tema claro" : "Tema escuro"}</span>`;
+  }
 }
 
 export function aplicarTema(tema) {
   if (typeof document === "undefined") return;
+  const normalized = tema === "dark" ? "dark" : "light";
   const root = document.documentElement;
-  if (tema === "light" || tema === "dark") {
-    root.dataset.theme = tema;
-    document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
-      m.content = tema === "dark" ? "#101412" : "#fcfbf7";
-    });
-    syncThemeButton(tema);
-  }
+  root.dataset.theme = normalized;
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+    m.content = normalized === "dark" ? "#0b0d11" : "#f8f9fb";
+  });
+  syncThemeButton(normalized);
+}
+
+export function toggleTheme(event = null) {
+  const next = resolveActiveTheme() === "dark" ? "light" : "dark";
+  toggleThemeRadial(event, () => {
+    aplicarTema(next);
+    lsSet(PREF_THEME, next);
+  });
+  return next;
 }
 
 let themeInited = false;
@@ -131,25 +248,115 @@ export function initTheme() {
   if (themeInited || typeof document === "undefined") return;
   themeInited = true;
   const salvo = lsGet(PREF_THEME);
-  if (salvo === "light" || salvo === "dark") {
-    aplicarTema(salvo);
-  } else {
-    syncThemeButton(resolveActiveTheme());
-    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      try {
-        const mq = window.matchMedia("(prefers-color-scheme: dark)");
-        mq.addEventListener?.("change", () => {
-          if (!document.documentElement?.dataset?.theme) {
-            syncThemeButton(mq.matches ? "dark" : "light");
-          }
-        });
-      } catch {}
-    }
+  // Padrão Paper-Light nítido; respeita "dark" somente quando escolhido pelo usuário
+  aplicarTema(salvo === "dark" ? "dark" : "light");
+  $("#btn-theme")?.addEventListener("click", e => {
+    toggleTheme(e);
+  });
+}
+
+/* ================= sidebar colapsável & mobile dock / "Mais" sheet ================= */
+
+let railInited = false;
+let moreSheetOpen = false;
+
+function setRailCollapsed(collapsed, { persist = true } = {}) {
+  if (typeof document === "undefined") return;
+  const sidebar = $("#sidebar");
+  const shell = $("#app-shell");
+  const btn = $("#btn-rail-toggle");
+  const on = Boolean(collapsed);
+  sidebar?.classList.toggle("is-collapsed", on);
+  shell?.classList.toggle("rail-collapsed", on);
+  if (btn) {
+    const label = on ? "Expandir barra lateral" : "Recolher barra lateral";
+    btn.setAttribute("aria-expanded", String(!on));
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
   }
-  $("#btn-theme")?.addEventListener("click", () => {
-    const next = resolveActiveTheme() === "dark" ? "light" : "dark";
-    aplicarTema(next);
-    lsSet(PREF_THEME, next);
+  if (persist) lsSet(PREF_RAIL_COLLAPSED, on ? "1" : "0");
+}
+
+function setMobileMoreOpen(open) {
+  if (typeof document === "undefined") return;
+  const sheet = $("#mobile-more-sheet");
+  const backdrop = $("#mobile-more-backdrop");
+  const trigger = $("#btn-mobile-more");
+  moreSheetOpen = Boolean(open);
+  if (!sheet || !backdrop) return;
+  if (moreSheetOpen) {
+    backdrop.hidden = false;
+    sheet.hidden = false;
+    backdrop.setAttribute("aria-hidden", "false");
+    void sheet.offsetWidth;
+    backdrop.classList.add("open");
+    sheet.classList.add("open");
+  } else {
+    backdrop.classList.remove("open");
+    sheet.classList.remove("open");
+    backdrop.setAttribute("aria-hidden", "true");
+    setTimeout(() => {
+      if (!moreSheetOpen) {
+        backdrop.hidden = true;
+        sheet.hidden = true;
+      }
+    }, 240);
+  }
+  trigger?.setAttribute("aria-expanded", String(moreSheetOpen));
+}
+
+export function initRail() {
+  if (railInited || typeof document === "undefined") return;
+  railInited = true;
+
+  const savedCollapsed = lsGet(PREF_RAIL_COLLAPSED) === "1";
+  setRailCollapsed(savedCollapsed, { persist: false });
+
+  $("#btn-rail-toggle")?.addEventListener("click", () => {
+    const isCollapsed = $("#sidebar")?.classList.contains("is-collapsed");
+    setRailCollapsed(!isCollapsed, { persist: true });
+  });
+
+  $("#mobile-dock")?.addEventListener("click", e => {
+    const viewBtn = e.target?.closest?.("[data-dock-view]");
+    if (viewBtn) {
+      setMobileMoreOpen(false);
+      switchView(viewBtn.dataset.dockView);
+      return;
+    }
+    if (e.target?.closest?.("[data-dock-more]")) {
+      setMobileMoreOpen(!moreSheetOpen);
+    }
+  });
+
+  $("#mobile-more-backdrop")?.addEventListener("click", () => setMobileMoreOpen(false));
+  $("#btn-mobile-more-close")?.addEventListener("click", () => setMobileMoreOpen(false));
+
+  $("#mobile-more-sheet")?.addEventListener("click", e => {
+    const viewBtn = e.target?.closest?.("[data-more-view]");
+    if (viewBtn) {
+      setMobileMoreOpen(false);
+      switchView(viewBtn.dataset.moreView);
+      return;
+    }
+    const actBtn = e.target?.closest?.("[data-more-action]");
+    if (!actBtn) return;
+    const action = actBtn.dataset.moreAction;
+    setMobileMoreOpen(false);
+    if (action === "cmdk") {
+      $("#btn-cmdk")?.click();
+    } else if (action === "backup") {
+      $("#btn-export")?.click();
+    } else if (action === "theme") {
+      toggleTheme(e);
+    }
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && moreSheetOpen) {
+      e.preventDefault();
+      setMobileMoreOpen(false);
+    }
   });
 }
 
@@ -157,11 +364,23 @@ export function initTheme() {
 
 const registeredViews = new Map(); // name -> { render, onShow, onHide }
 const dirtyViews = new Set();
-let currentView = "dash";
+let currentView = "hoje";
+
+function getViewEntries(canonicalName) {
+  if (registeredViews.has(canonicalName)) {
+    return [[canonicalName, registeredViews.get(canonicalName)]];
+  }
+  const fallbacks = CANONICAL_FALLBACK_KEYS[canonicalName] || [];
+  return fallbacks
+    .filter(k => registeredViews.has(k))
+    .map(k => [k, registeredViews.get(k)]);
+}
 
 export function registerView(name, renderFn, { onShow, onHide } = {}) {
   registeredViews.set(name, { render: renderFn, onShow, onHide });
   dirtyViews.add(name);
+  const mapped = LEGACY_VIEW_MAP[name]?.view;
+  if (mapped) dirtyViews.add(mapped);
 }
 
 export function markDirty(views = "all") {
@@ -170,11 +389,17 @@ export function markDirty(views = "all") {
     registeredViews.forEach((_, v) => dirtyViews.add(v));
     return;
   }
+  const addOne = v => {
+    if (!v) return;
+    dirtyViews.add(v);
+    const mapped = LEGACY_VIEW_MAP[v]?.view;
+    if (mapped) dirtyViews.add(mapped);
+  };
   if (typeof views === "string") {
-    dirtyViews.add(views);
+    addOne(views);
     return;
   }
-  for (const v of views) dirtyViews.add(v);
+  for (const v of views) addOne(v);
 }
 
 export function activeView() {
@@ -182,21 +407,26 @@ export function activeView() {
 }
 
 function runViewRender(name) {
-  const entry = registeredViews.get(name);
-  if (!entry || typeof entry.render !== "function") return;
+  const entries = getViewEntries(name);
   dirtyViews.delete(name);
-  try {
-    const res = entry.render();
-    if (res && typeof res.catch === "function") {
-      res.catch(err => console.warn(`Erro ao renderizar aba "${name}":`, err));
+  for (const [key, entry] of entries) {
+    dirtyViews.delete(key);
+    if (!entry || typeof entry.render !== "function") continue;
+    try {
+      const res = entry.render();
+      if (res && typeof res.catch === "function") {
+        res.catch(err => console.warn(`Erro ao renderizar aba "${key}":`, err));
+      }
+    } catch (err) {
+      console.warn(`Erro ao renderizar aba "${key}":`, err);
     }
-  } catch (err) {
-    console.warn(`Erro ao renderizar aba "${name}":`, err);
   }
 }
 
 export function renderDirty() {
-  if (dirtyViews.has(currentView)) {
+  const fallbacks = CANONICAL_FALLBACK_KEYS[currentView] || [];
+  const isDirty = dirtyViews.has(currentView) || fallbacks.some(k => dirtyViews.has(k));
+  if (isDirty) {
     runViewRender(currentView);
   }
 }
@@ -204,9 +434,9 @@ export function renderDirty() {
 export function renderAll() {
   markDirty("all");
   renderDirty();
+  try { refreshDynamicIsland(); } catch {}
 }
 
-const FAB_VIEWS = new Set(["dash", "coll", "mapa"]);
 let fabBoundEl = null;
 
 function bindQuickCaptureFab() {
@@ -219,17 +449,6 @@ function bindQuickCaptureFab() {
       window.dispatchEvent(new CustomEvent("phd:quick-capture", { detail: { fromView: currentView } }));
     }
   });
-}
-
-function syncQuickCaptureFab(view) {
-  if (typeof document === "undefined") return;
-  const fab = $("#fab-nova-coleta");
-  if (!fab) return;
-  const show = FAB_VIEWS.has(view);
-  fab.hidden = !show;
-  if (typeof fab.setAttribute === "function") {
-    fab.setAttribute("aria-hidden", show ? "false" : "true");
-  }
 }
 
 function closePopoverMenus(except = null) {
@@ -275,37 +494,80 @@ export function initMenus() {
   });
 }
 
-export function switchView(view, { updateHash = true } = {}) {
-  if (!VIEWS.has(view)) view = "dash";
+function syncNavChrome(view) {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("#tabs button[data-view]").forEach(b => {
+    const active = b.dataset.view === view;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+
+  const isMoreView = MORE_SHEET_VIEWS.has(view);
+  document.querySelectorAll("#mobile-dock [data-dock-view]").forEach(b => {
+    b.classList.toggle("active", b.dataset.dockView === view);
+  });
+  const moreBtn = $("#btn-mobile-more");
+  if (moreBtn) moreBtn.classList.toggle("active", isMoreView);
+
+  document.querySelectorAll("#mobile-more-sheet [data-more-view]").forEach(b => {
+    b.classList.toggle("active", b.dataset.moreView === view);
+  });
+
+  document.querySelectorAll("section.view").forEach(v => {
+    v.classList.toggle("active", v.id === "view-" + view);
+  });
+
+  const meta = PILLAR_META[view] || PILLAR_META.hoje;
+  const titleEl = $("#topbar-title");
+  const subEl = $("#topbar-sub");
+  if (titleEl) titleEl.textContent = meta.title;
+  if (subEl) subEl.textContent = meta.sub;
+}
+
+export function switchView(rawName, { updateHash = true, sub = null, detail = null } = {}) {
+  const { view, sub: targetSub } = resolveViewTarget(rawName, sub);
   const prevView = currentView;
   if (prevView !== view) {
-    const prevEntry = registeredViews.get(prevView);
-    if (prevEntry && typeof prevEntry.onHide === "function") {
-      try { prevEntry.onHide(); } catch {}
+    for (const [, prevEntry] of getViewEntries(prevView)) {
+      if (prevEntry && typeof prevEntry.onHide === "function") {
+        try { prevEntry.onHide(); } catch {}
+      }
     }
   }
   currentView = view;
   if (typeof document !== "undefined") {
     closePopoverMenus();
-    document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-    document.querySelectorAll("section.view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+    if (moreSheetOpen) setMobileMoreOpen(false);
+    syncNavChrome(view);
     bindQuickCaptureFab();
-    syncQuickCaptureFab(view);
+    if (prevView !== view && typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      try { window.scrollTo(0, 0); } catch {}
+    }
   }
   if (updateHash && typeof location !== "undefined" && location.hash !== "#" + view) {
     try { history.pushState(null, "", "#" + view); } catch { location.hash = view; }
   }
-  if (dirtyViews.has(view)) {
+  if (targetSub && SUB_EVENT_BY_VIEW[view] && typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    const payload = detail && typeof detail === "object" ? { ...detail, sub: targetSub } : targetSub;
+    window.dispatchEvent(new CustomEvent(SUB_EVENT_BY_VIEW[view], { detail: payload }));
+  }
+
+  const fallbacks = CANONICAL_FALLBACK_KEYS[view] || [];
+  const needsRender = dirtyViews.has(view) || fallbacks.some(k => dirtyViews.has(k));
+  if (needsRender) {
     runViewRender(view);
   } else {
-    const entry = registeredViews.get(view);
-    if (entry && typeof entry.onShow === "function") {
-      try {
-        const res = entry.onShow();
-        if (res && typeof res.catch === "function") res.catch(() => {});
-      } catch {}
+    for (const [, entry] of getViewEntries(view)) {
+      if (entry && typeof entry.onShow === "function") {
+        try {
+          const res = entry.onShow();
+          if (res && typeof res.catch === "function") res.catch(() => {});
+        } catch {}
+      }
     }
   }
+  try { refreshDynamicIsland(); } catch {}
 }
 
 export const setView = switchView;
@@ -315,24 +577,27 @@ export function initRouter() {
   if (routerInited || typeof document === "undefined") return;
   routerInited = true;
   initMenus();
+  initRail();
   bindQuickCaptureFab();
-  syncQuickCaptureFab(currentView);
+  syncNavChrome(currentView);
   $("#tabs")?.addEventListener("click", e => {
-    const btn = e.target.closest("button");
+    const btn = e.target.closest("button[data-view]");
     if (!btn) return;
     switchView(btn.dataset.view);
   });
   const sincronizarHash = () => {
     const v = location.hash.replace(/^#/, "");
-    switchView(VIEWS.has(v) ? v : "dash", { updateHash: false });
+    const target = VIEWS.has(v) || LEGACY_VIEW_MAP[v] ? v : "hoje";
+    switchView(target, { updateHash: false });
   };
   window.addEventListener("hashchange", sincronizarHash);
   window.addEventListener("popstate", sincronizarHash);
 }
 
-/* Mantém a marcação de abas sujas sincronizada com dicas passadas a save({ views }). */
+/* Mantém a marcação de abas sujas e a Dynamic Island sincronizadas com save({ views }). */
 onSave(({ views }) => {
   if (views) markDirty(views);
+  try { refreshDynamicIsland(); } catch {}
 });
 
 /* ================= GPS para formulários (coletas e localidades) ================= */

@@ -90,13 +90,14 @@ function extractRelativeImports(source) {
 
 /* ================= 1. SW Precache & Shell Markup Contracts ================= */
 
-describe("Phase 3 offline SW precache & shell contracts", () => {
-  test("sw.js declares a versioned phd-tracker-vN CACHE, every SHELL entry exists on disk, and all js/, data/, styles.css & checklist JSON are precached", () => {
+describe("Phase 3 & Approach D offline SW precache & shell contracts", () => {
+  test("sw.js declares phd-tracker-v14 CACHE with 42+ SHELL entries, every SHELL entry exists on disk, and all js/, data/, styles.css & checklist JSON are precached", () => {
     const swSource = readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
     const { cache, shell } = parseSwPrecache(swSource);
 
     assert.match(cache, /^phd-tracker-v\d+$/);
-    assert.ok(shell.length >= 37, `expected at least 37 SHELL entries, got ${shell.length}`);
+    assert.equal(cache, "phd-tracker-v14", `expected CACHE to be phd-tracker-v14, got ${cache}`);
+    assert.ok(shell.length >= 42, `expected at least 42 SHELL entries, got ${shell.length}`);
     assert.equal(new Set(shell).size, shell.length, "SHELL must not contain duplicate entries");
 
     // 1. Every entry listed in SHELL must exist on disk
@@ -120,7 +121,11 @@ describe("Phase 3 offline SW precache & shell contracts", () => {
       "./index.html",
       "./styles.css",
       "./data/hemiptera_ophiocordyceps.json",
+      "./data/academic-helpers.js",
+      "./js/drawer.js",
+      "./js/skiper.js",
       "./js/field-pdf.js",
+      "./js/views/courses.js",
       "./js/views/taxonomy.js",
       ...walkFiles(path.join(ROOT_DIR, "js"), f => f.endsWith(".js")).map(toPosixRel),
       ...walkFiles(path.join(ROOT_DIR, "data"), f => f.endsWith(".js")).map(toPosixRel),
@@ -134,18 +139,33 @@ describe("Phase 3 offline SW precache & shell contracts", () => {
     );
   });
 
-  test("index.html keeps strictly 7 top-level nav tabs and provides all Phase 3 #view-manu DOM contracts", () => {
+  test("index.html declares the 6 Approach D rail pillars, all pillar views (#view-pesquisa preserving all 11 #manu-* IDs), and Skiper shell landmarks", () => {
     const html = readFileSync(path.join(ROOT_DIR, "index.html"), "utf8");
 
-    const navMatch = html.match(/<nav class="tabs" id="tabs">([\s\S]*?)<\/nav>/);
-    assert.ok(navMatch, "index.html must contain <nav class=\"tabs\" id=\"tabs\">");
+    const navMatch = html.match(/<nav\s+class="rail-nav"\s+id="tabs"[^>]*>([\s\S]*?)<\/nav>/);
+    assert.ok(navMatch, "index.html must contain <nav class=\"rail-nav\" id=\"tabs\">");
+    const pillars = ["hoje", "academico", "acervo", "campo", "pesquisa", "recursos"];
     const navViews = [...navMatch[1].matchAll(/data-view="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(navViews, ["dash", "cron", "coll", "fund", "manu", "trip", "mapa"]);
-    assert.equal(navViews.length, 7);
+    assert.deepEqual(navViews, pillars);
+    assert.equal(navViews.length, 6);
 
-    const manuMatch = html.match(/<section class="view" id="view-manu">([\s\S]*?)<\/section>/);
-    assert.ok(manuMatch, "index.html must contain #view-manu section");
-    const manuHtml = manuMatch[1];
+    for (const pillar of pillars) {
+      const viewRe = new RegExp(`<section\\s+class="view(?:\\s+active)?"\\s+id="view-${pillar}">`);
+      assert.ok(viewRe.test(html), `index.html must contain #view-${pillar} section`);
+    }
+
+    for (const id of [
+      "dynamic-island-slot",
+      "mobile-dock",
+      "side-peek",
+      "btn-cmdk",
+    ]) {
+      assert.ok(html.includes(`id="${id}"`), `index.html must contain Approach D shell landmark id="${id}"`);
+    }
+
+    const pesquisaMatch = html.match(/<section\s+class="view(?:\s+active)?"\s+id="view-pesquisa">([\s\S]*?)<\/section>/);
+    assert.ok(pesquisaMatch, "index.html must contain #view-pesquisa section");
+    const pesquisaHtml = pesquisaMatch[1];
 
     for (const id of [
       "manu-hint",
@@ -160,10 +180,10 @@ describe("Phase 3 offline SW precache & shell contracts", () => {
       "manu-checklist",
       "manu-taxa",
     ]) {
-      assert.ok(manuHtml.includes(`id="${id}"`), `#view-manu must contain id="${id}"`);
+      assert.ok(pesquisaHtml.includes(`id="${id}"`), `#view-pesquisa must contain id="${id}"`);
     }
 
-    const subButtons = [...manuHtml.matchAll(/data-sub="([^"]+)"/g)].map(m => m[1]);
+    const subButtons = [...pesquisaHtml.matchAll(/data-sub="([^"]+)"/g)].map(m => m[1]);
     assert.deepEqual(subButtons, ["manu", "checklist", "taxa"]);
   });
 });
@@ -171,12 +191,12 @@ describe("Phase 3 offline SW precache & shell contracts", () => {
 /* ================= 2. Static Import DAG Cycle Guard ================= */
 
 describe("Static module import DAG across js/ and data/", () => {
-  test("has 0 missing local import targets and 0 circular imports", () => {
+  test("has 0 missing local import targets, 0 circular imports, and enforces Phase 3 + Approach D architectural boundaries", () => {
     const modules = [
       ...walkFiles(path.join(ROOT_DIR, "js"), f => f.endsWith(".js")),
       ...walkFiles(path.join(ROOT_DIR, "data"), f => f.endsWith(".js")),
     ];
-    assert.ok(modules.length >= 23, `expected at least 23 js/+data/ modules, found ${modules.length}`);
+    assert.ok(modules.length >= 28, `expected at least 28 js/+data/ modules, found ${modules.length}`);
 
     const graph = new Map();
     const missingTargets = [];
@@ -229,8 +249,9 @@ describe("Static module import DAG across js/ and data/", () => {
 
     assert.deepEqual(cycles, [], `Circular module import(s) detected: ${cycles.join(" | ")}`);
 
-    // Architectural boundary checks: Phase 3 modules must remain strictly acyclic leaves
+    // Architectural boundary checks: Phase 3 & Approach D primitive modules must remain strictly acyclic leaves
     const fieldPdfPath = path.join(ROOT_DIR, "js/field-pdf.js");
+    assert.ok(graph.has(fieldPdfPath), "js/field-pdf.js must exist in module graph");
     const fieldPdfDeps = (graph.get(fieldPdfPath) || []).map(toPosixRel).sort();
     assert.deepEqual(fieldPdfDeps, [
       "./data/expedition-playbooks.js",
@@ -240,6 +261,7 @@ describe("Static module import DAG across js/ and data/", () => {
     ]);
 
     const taxonomyPath = path.join(ROOT_DIR, "js/views/taxonomy.js");
+    assert.ok(graph.has(taxonomyPath), "js/views/taxonomy.js must exist in module graph");
     const taxonomyDeps = (graph.get(taxonomyPath) || []).map(toPosixRel).sort();
     const allowedTaxonomyDeps = new Set([
       "./data/checklist-helpers.js",
@@ -253,6 +275,33 @@ describe("Static module import DAG across js/ and data/", () => {
       taxonomyDeps.filter(d => !allowedTaxonomyDeps.has(d)),
       [],
       `js/views/taxonomy.js imported disallowed dependency: ${taxonomyDeps.join(", ")}`,
+    );
+
+    const iconsPath = path.join(ROOT_DIR, "js/icons.js");
+    assert.ok(graph.has(iconsPath), "js/icons.js must exist in module graph");
+    const iconsDeps = (graph.get(iconsPath) || []).map(toPosixRel).sort();
+    assert.deepEqual(
+      iconsDeps,
+      [],
+      `js/icons.js must have 0 imports, found: ${iconsDeps.join(", ")}`,
+    );
+
+    const drawerPath = path.join(ROOT_DIR, "js/drawer.js");
+    assert.ok(graph.has(drawerPath), "js/drawer.js must exist in module graph");
+    const drawerDeps = (graph.get(drawerPath) || []).map(toPosixRel).sort();
+    assert.deepEqual(
+      drawerDeps,
+      ["./js/icons.js"],
+      `js/drawer.js must import ONLY ./js/icons.js, found: ${drawerDeps.join(", ")}`,
+    );
+
+    const skiperPath = path.join(ROOT_DIR, "js/skiper.js");
+    assert.ok(graph.has(skiperPath), "js/skiper.js must exist in module graph");
+    const skiperDeps = (graph.get(skiperPath) || []).map(toPosixRel).sort();
+    assert.deepEqual(
+      skiperDeps.filter(d => d.startsWith("./js/views/")),
+      [],
+      `js/skiper.js must have zero views/* imports, found: ${skiperDeps.join(", ")}`,
     );
   });
 });

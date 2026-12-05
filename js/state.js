@@ -27,6 +27,12 @@ import {
   parseISODateUTC,
   uid,
 } from "./norm.js";
+import {
+  courseCreditStats,
+  dueCourseTasks,
+  dueMeetingActions,
+  mergeAcademicProfile,
+} from "../data/academic-helpers.js";
 
 const storageErrorListeners = new Set();
 const saveListeners = new Set();
@@ -1048,4 +1054,36 @@ export function dueHerbariumLoans(withinDays = 30, todayISO = hojeLocal()) {
   });
   out.sort((a, b) => a.daysLeft - b.daysLeft);
   return out;
+}
+
+/* ================= helpers acadêmicos: perfil 36 cr., disciplinas e orientação (Approach D) ================= */
+
+export function courseById(courseId) {
+  return lookupItemById("courses", courseId);
+}
+
+export function meetingById(meetingId) {
+  return lookupItemById("meetings", meetingId);
+}
+
+export function getAcademicProfile() {
+  return mergeAcademicProfile(getSetting("academicProfile", null));
+}
+
+export function saveAcademicProfile(profile, opts = {}) {
+  const merged = mergeAcademicProfile(profile);
+  setSetting("academicProfile", merged, opts);
+  return merged;
+}
+
+export function academicStats() {
+  return courseCreditStats(state.courses || [], getAcademicProfile());
+}
+
+export function dueCourseTasksState(withinDays = 14, todayISO = hojeLocal()) {
+  return dueCourseTasks(state.courses || [], withinDays, todayISO);
+}
+
+export function dueMeetingActionsState(withinDays = 14, todayISO = hojeLocal()) {
+  return dueMeetingActions(state.meetings || [], withinDays, todayISO);
 }

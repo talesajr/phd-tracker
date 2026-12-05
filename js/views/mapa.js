@@ -389,6 +389,9 @@ export function desenharDadosMapa() {
   renderLacunas();
 }
 
+let mapaInitPromise = null;
+let mapaResizeObs = null;
+
 function enquadrarMapa() {
   if (!mapa) return;
   // enquadra o bioma uma única vez quando o mapa já tem tamanho real (ou aplica foco pendente
@@ -415,72 +418,120 @@ function enquadrarMapa() {
   mapaEnquadrarTimer = setTimeout(enquadrar, 80);
 }
 
-export async function iniciarMapa() {
-  const status = $("#mapa-status");
+export function invalidateMapaSize() {
+  if (!mapa) return false;
   try {
-    if (status) status.textContent = "carregando o mapa…";
-    await carregarLeaflet();
-    await carregarGeo();
-  } catch (e) {
-    if (status) status.textContent = "Não foi possível carregar o mapa: " + e.message;
+    mapa.invalidateSize();
+  } catch {}
+  enquadrarMapa();
+  return true;
+}
+
+function observeMapaResize(areaEl) {
+  if (!areaEl || mapaResizeObs || typeof ResizeObserver !== "function") return;
+  let rafId = null;
+  mapaResizeObs = new ResizeObserver(() => {
+    if (!mapa || rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (!mapa) return;
+      const rect = areaEl.getBoundingClientRect();
+      if (rect.width >= 50 && rect.height >= 50) {
+        try { mapa.invalidateSize(); } catch {}
+      }
+    });
+  });
+  mapaResizeObs.observe(areaEl);
+}
+
+export async function iniciarMapa() {
+  if (mapaInitPromise) {
+    await mapaInitPromise;
+    if (mapa) {
+      enquadrarMapa();
+      desenharDadosMapa();
+    }
     return;
   }
-  if (status) status.textContent = "";
-  const L = window.L;
-  if (!mapa) {
-    mapaRenderer = L.canvas({ padding: 0.3 });
-    mapa = L.map("mapa-area", { renderer: mapaRenderer, zoomSnap: 0.5, minZoom: 3, worldCopyJump: false, attributionControl: true })
-      .setView([-4.5, -62], 4);
-    const satelite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" });
-    const ruas = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      { maxZoom: 18, attribution: "© colaboradores do OpenStreetMap" });
-    const nenhum = L.layerGroup();
-    mapaFundo = lsGet(PREF_MAPA_FUNDO) || "satelite";
-    ({ satelite, ruas, nenhum }[mapaFundo] || satelite).addTo(mapa);
-    const base = { "Satélite": satelite, "Ruas (OpenStreetMap)": ruas, "Sem fundo (offline)": nenhum };
-    L.control.layers(base, null, { position: "topright", collapsed: true }).addTo(mapa);
-    mapa.on("baselayerchange", e => {
-      const k = e.layer === ruas ? "ruas" : e.layer === nenhum ? "nenhum" : "satelite";
-      mapaFundo = k;
-      lsSet(PREF_MAPA_FUNDO, k);
-      $("#mapa-area").classList.toggle("fundo-claro", k !== "satelite");
-      desenharDadosMapa();
-    });
-    $("#mapa-area").classList.toggle("fundo-claro", mapaFundo !== "satelite");
-    L.control.scale({ imperial: false, position: "bottomleft" }).addTo(mapa);
-    mapa.attributionControl.addAttribution("Bioma: IBGE, RESOLVE 2017 · Limites: RAISG · Rios: Natural Earth");
 
-    // camadas fixas: estados, países, rios, limite RAISG
-    const g = getGeoAmazonia();
-    L.geoJSON(g.estados, { style: { color: "#c3c2b7", weight: 0.6, dashArray: "3 3", fill: false, opacity: 0.6 }, interactive: false }).addTo(mapa);
-    L.geoJSON(g.paises, { style: { color: "#e1e0d9", weight: 1.2, fill: false, opacity: 0.85 }, interactive: false }).addTo(mapa);
-    L.geoJSON(g.rios, {
-      style: f => ({ color: "#4a8999", weight: f.properties.r <= 4 ? 2.2 : f.properties.r <= 7 ? 1.4 : 0.9, opacity: 0.88 }),
-      onEachFeature: (f, l) => f.properties.n && l.bindTooltip(f.properties.n, { sticky: true }),
-    }).addTo(mapa);
-    L.geoJSON(g.limite, { style: { color: "#d69b52", weight: 2.2, fillColor: "#d69b52", fillOpacity: 0.06 }, interactive: false }).addTo(mapa);
-    camadasDados = L.layerGroup().addTo(mapa);
+  const area = $("#mapa-area");
+  if (!area) return;
 
-    // clique ou clique direito no mapa: oferece salvar candidato, planejar viagem ou criar localidade
-    const abrirPopupCriacao = e => {
-      if (e.originalEvent?._phdMarkerHandled) return;
-      const lat = e.latlng.lat.toFixed(5), lon = e.latlng.lng.toFixed(5);
-      L.popup().setLatLng(e.latlng).setContent(`<div class="pop"><b>${lat}, ${lon}</b>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">
-          <button type="button" class="btn primary sm" data-salvar-candidato-coord="${lat},${lon}">+ Candidato</button>
-          <button type="button" class="btn ghost sm" data-planejar-coord="${lat},${lon}">Planejar</button>
-          <button type="button" class="btn ghost sm" data-nova-site="${lat},${lon}">+ Localidade</button>
-        </div></div>`).openOn(mapa);
-    };
-    mapa.on("click", abrirPopupCriacao);
-    mapa.on("contextmenu", e => {
-      L.DomEvent.preventDefault(e);
-      abrirPopupCriacao(e);
-    });
+  const status = $("#mapa-status");
+  mapaInitPromise = (async () => {
+    try {
+      if (status) status.textContent = "carregando o mapa…";
+      await carregarLeaflet();
+      await carregarGeo();
+    } catch (e) {
+      if (status) status.textContent = "Não foi possível carregar o mapa: " + e.message;
+      return;
+    }
+    if (status) status.textContent = "";
+    const L = window.L;
+    if (!mapa) {
+      mapaRenderer = L.canvas({ padding: 0.3 });
+      mapa = L.map("mapa-area", { renderer: mapaRenderer, zoomSnap: 0.5, minZoom: 3, worldCopyJump: false, attributionControl: true })
+        .setView([-4.5, -62], 4);
+      const satelite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 18, attribution: "Imagens © Esri, Maxar, Earthstar Geographics" });
+      const ruas = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { maxZoom: 18, attribution: "© colaboradores do OpenStreetMap" });
+      const nenhum = L.layerGroup();
+      mapaFundo = lsGet(PREF_MAPA_FUNDO) || "satelite";
+      ({ satelite, ruas, nenhum }[mapaFundo] || satelite).addTo(mapa);
+      const base = { "Satélite": satelite, "Ruas (OpenStreetMap)": ruas, "Sem fundo (offline)": nenhum };
+      L.control.layers(base, null, { position: "topright", collapsed: true }).addTo(mapa);
+      mapa.on("baselayerchange", e => {
+        const k = e.layer === ruas ? "ruas" : e.layer === nenhum ? "nenhum" : "satelite";
+        mapaFundo = k;
+        lsSet(PREF_MAPA_FUNDO, k);
+        $("#mapa-area")?.classList.toggle("fundo-claro", k !== "satelite");
+        desenharDadosMapa();
+      });
+      $("#mapa-area")?.classList.toggle("fundo-claro", mapaFundo !== "satelite");
+      L.control.scale({ imperial: false, position: "bottomleft" }).addTo(mapa);
+      mapa.attributionControl.addAttribution("Bioma: IBGE, RESOLVE 2017 · Limites: RAISG · Rios: Natural Earth");
+
+      // camadas fixas: estados, países, rios, limite RAISG
+      const g = getGeoAmazonia();
+      L.geoJSON(g.estados, { style: { color: "#c3c2b7", weight: 0.6, dashArray: "3 3", fill: false, opacity: 0.6 }, interactive: false }).addTo(mapa);
+      L.geoJSON(g.paises, { style: { color: "#e1e0d9", weight: 1.2, fill: false, opacity: 0.85 }, interactive: false }).addTo(mapa);
+      L.geoJSON(g.rios, {
+        style: f => ({ color: "#4a8999", weight: f.properties.r <= 4 ? 2.2 : f.properties.r <= 7 ? 1.4 : 0.9, opacity: 0.88 }),
+        onEachFeature: (f, l) => f.properties.n && l.bindTooltip(f.properties.n, { sticky: true }),
+      }).addTo(mapa);
+      L.geoJSON(g.limite, { style: { color: "#d69b52", weight: 2.2, fillColor: "#d69b52", fillOpacity: 0.06 }, interactive: false }).addTo(mapa);
+      camadasDados = L.layerGroup().addTo(mapa);
+
+      // clique ou clique direito no mapa: oferece salvar candidato, planejar viagem ou criar localidade
+      const abrirPopupCriacao = e => {
+        if (e.originalEvent?._phdMarkerHandled) return;
+        const lat = e.latlng.lat.toFixed(5), lon = e.latlng.lng.toFixed(5);
+        L.popup().setLatLng(e.latlng).setContent(`<div class="pop"><b>${lat}, ${lon}</b>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;">
+            <button type="button" class="btn primary sm" data-salvar-candidato-coord="${lat},${lon}">+ Candidato</button>
+            <button type="button" class="btn ghost sm" data-planejar-coord="${lat},${lon}">Planejar</button>
+            <button type="button" class="btn ghost sm" data-nova-site="${lat},${lon}">+ Localidade</button>
+          </div></div>`).openOn(mapa);
+      };
+      mapa.on("click", abrirPopupCriacao);
+      mapa.on("contextmenu", e => {
+        L.DomEvent.preventDefault(e);
+        abrirPopupCriacao(e);
+      });
+
+      observeMapaResize(area);
+    }
+    enquadrarMapa();
+    desenharDadosMapa();
+  })();
+
+  try {
+    await mapaInitPromise;
+  } finally {
+    mapaInitPromise = null;
   }
-  enquadrarMapa();
-  desenharDadosMapa();
 }
 
 export function renderMapa() {
@@ -489,7 +540,7 @@ export function renderMapa() {
 
 function onShowMapa() {
   if (!mapa) return iniciarMapa();
-  enquadrarMapa();
+  invalidateMapaSize();
 }
 
 function verColetasDoSite(id) {
@@ -500,7 +551,7 @@ function verColetasDoSite(id) {
     rotulo: `Localidade ${s.name}${mapaSoHemiptera ? " (Hemiptera)" : ""}`,
     fn: c => siteDe(c)?.s.id === id && (!mapaSoHemiptera || ehHemiptera(c)),
   });
-  switchView("coll");
+  switchView("acervo", { sub: "mine" });
 }
 
 function salvarCandidatoDaLacuna(lac) {
@@ -539,12 +590,12 @@ function vincularSiteAoSalvarViagem({ name, lat, lon, radius }) {
     state.sites.push(site);
     added.siteIds = [site.id];
     added.siteIdsManual = true;
-    save({ dirtyLists: ["sites", "trips"], views: ["mapa", "trip", "dash"] });
-    markDirty(["mapa", "trip", "dash"]);
+    save({ dirtyLists: ["sites", "trips"], views: ["campo", "mapa", "trip", "hoje", "dash"] });
+    markDirty(["campo", "mapa", "trip", "hoje", "dash"]);
     renderDirty();
-    toast(`Viagem e localidade “${site.name}” criadas em Campo & Viagens.`);
+    toast(`Viagem e localidade “${site.name}” criadas em Campo.`);
   });
-  const dlg = $("#modal")?.open ? $("#modal") : $("#dossier-modal");
+  const dlg = $("#modal")?.open ? $("#modal") : null;
   dlg?.addEventListener("close", () => setTimeout(unsub, 0), { once: true });
 }
 
@@ -603,8 +654,10 @@ function planejarNaCoordenada(lat, lon) {
   }
 }
 
-export function verViagemNoMapa(tripId) {
-  const t = state.trips.find(x => x.id === tripId);
+export function verViagemNoMapa(tripOrId) {
+  const t = typeof tripOrId === "string"
+    ? state.trips.find(x => x.id === tripOrId)
+    : (tripOrId && typeof tripOrId === "object" ? tripOrId : null);
   if (!t) return;
   const pts = sitesDaViagem(t).ids
     .map(id => state.sites.find(s => s.id === id))
@@ -612,11 +665,17 @@ export function verViagemNoMapa(tripId) {
     .filter(Boolean);
   if (pts.length) {
     mapaFocoPendente = () => {
+      if (!mapa) return;
       if (pts.length === 1) mapa.setView(pts[0], 9);
       else mapa.fitBounds(pts, { padding: [60, 60], maxZoom: 9 });
     };
   }
-  switchView("mapa");
+  switchView("campo", { sub: "mapa" });
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => invalidateMapaSize());
+  } else {
+    invalidateMapaSize();
+  }
 }
 
 let inited = false;
@@ -636,7 +695,7 @@ export function initMapa() {
 
   $("#mapa-celula")?.addEventListener("change", e => {
     setMapaCelula(+e.target.value);
-    markDirty("trip");
+    markDirty(["campo", "trip"]);
     desenharDadosMapa();
   });
 
@@ -653,7 +712,7 @@ export function initMapa() {
   $("#btn-minha-posicao")?.addEventListener("click", () => {
     if (!mapa || !navigator.geolocation) return;
     const st = $("#mapa-status");
-    st.textContent = "buscando sua posição…";
+    if (st) st.textContent = "buscando sua posição…";
     navigator.geolocation.getCurrentPosition(p => {
       const ll = [p.coords.latitude, p.coords.longitude];
       if (marcadorEu) marcadorEu.remove();
@@ -665,14 +724,15 @@ export function initMapa() {
         const ps = coordPar(s.lat, s.lon);
         return ps && distKm(ll[0], ll[1], ps[0], ps[1]) <= (+s.radius || SITE_RAIO_PADRAO);
       });
-      st.textContent = `±${Math.round(p.coords.accuracy)} m` + (perto.length ? ` · dentro de: ${perto.map(s => s.name).join(", ")}` : "");
+      if (st) st.textContent = `±${Math.round(p.coords.accuracy)} m` + (perto.length ? ` · dentro de: ${perto.map(s => s.name).join(", ")}` : "");
     }, err => {
-      st.textContent = err.code === 1 ? "permissão de localização negada" : "sem sinal de GPS";
+      if (st) st.textContent = err.code === 1 ? "permissão de localização negada" : "sem sinal de GPS";
     }, { enableHighAccuracy: true, timeout: 20000 });
   });
 
-  // Ações locais da aba Mapa (escopadas em #view-mapa para não duplicar cliques em Campo & Viagens)
-  $("#view-mapa")?.addEventListener("click", e => {
+  // Ações locais da sub-aba Mapa (escopadas em #campo-mapa para não duplicar cliques no pilar Campo)
+  const mapHost = $("#campo-mapa") || $("#view-mapa");
+  mapHost?.addEventListener("click", e => {
     const doss = e.target.closest("[data-dossier-site]");
     if (doss) { mapa?.closePopup(); openSiteDossier(doss.dataset.dossierSite); return; }
     const ed = e.target.closest("[data-editar-site]");
@@ -683,7 +743,7 @@ export function initMapa() {
     if (ir && mapa) {
       const s = state.sites.find(x => x.id === ir.dataset.irSite);
       const ps = s && coordPar(s.lat, s.lon);
-      if (ps) { mapa.setView(ps, 11); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
+      if (ps) { mapa.setView(ps, 11); $("#mapa-area")?.scrollIntoView({ behavior: "smooth", block: "center" }); }
       return;
     }
     const candLac = e.target.closest("[data-salvar-candidato-lacuna]");
@@ -714,14 +774,14 @@ export function initMapa() {
     const verLac = e.target.closest("[data-ver-lacuna]");
     if (verLac && mapa) {
       const l = lacunasAtuais[+verLac.dataset.verLacuna];
-      if (l) { mapa.setView([l.lat, l.lon], 8); $("#mapa-area").scrollIntoView({ behavior: "smooth", block: "center" }); }
+      if (l) { mapa.setView([l.lat, l.lon], 8); $("#mapa-area")?.scrollIntoView({ behavior: "smooth", block: "center" }); }
     }
   });
 
-  // Atalhos entre abas (Campo & Viagens → Mapa)
+  // Atalhos entre abas (Campo → sub-aba Mapa)
   document.addEventListener("click", e => {
     if (e.target.closest("[data-ir-lacunas]")) {
-      switchView("mapa");
+      switchView("campo", { sub: "mapa" });
       setTimeout(() => $("#lacunas-titulo")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
       return;
     }

@@ -26,11 +26,14 @@ import {
 } from "../state.js";
 import {
   $,
+  closeDrawer,
   icon,
   markDirty,
+  openDrawer,
   openModal,
   renderDirty,
   toast,
+  updateDrawer,
 } from "../ui.js";
 
 const CHECKLIST_URL = "./data/hemiptera_ophiocordyceps.json";
@@ -557,8 +560,7 @@ function renderChecklistTable(bodyEl, speciesList, summary) {
     </div>`;
 }
 
-export function openChecklistAnnotation(speciesObj) {
-  if (!speciesObj || !speciesObj.id) return;
+function buildChecklistDrawerOpts(speciesObj) {
   const existing = checklistMetaForSpecies(speciesObj.id);
   const gbInit = existing?.genbank5Loci === true || existing?.genbank5Loci === "sim" || existing?.genbank5Loci === "completo"
     ? "sim"
@@ -568,11 +570,36 @@ export function openChecklistAnnotation(speciesObj) {
   const genomeInit = existing?.publicGenome === true || existing?.publicGenome === "sim" || existing?.hasGenome === true
     ? "sim"
     : "nao";
+  const typeExamInit = existing?.typeExamined === true || existing?.typeExamined === "sim" ? "sim" : "nao";
+  const ds1Init = existing?.inDataset1 === true || existing?.inDataset1 === "sim" ? "sim" : "nao";
+  const ds2Init = existing?.inDataset2 === true || existing?.inDataset2 === "sim" ? "sim" : "nao";
 
   const summary = checklistCache
     ? summarizeChecklist(checklistCache, adaptChecklistMetaList(state.checklistMeta), state.collections, state.samples)
     : null;
   const match = summary?.matchedLocal?.bySpecies?.[speciesObj.id] || { collections: [], samples: [], total: 0 };
+  const localCodes = [
+    ...match.collections.map(c => c.code || c.voucher || c.id),
+    ...match.samples.map(s => [s.collection, s.catalogNumber].filter(Boolean).join(" ") || s.id),
+  ].filter(Boolean);
+
+  const visibleRows = checklistCache && summary ? filterChecklistSpecies(checklistCache, summary) : [];
+  const curIdx = visibleRows.findIndex(x => x && x.id === speciesObj.id);
+  const prevSp = curIdx > 0 ? visibleRows[curIdx - 1] : null;
+  const nextSp = curIdx >= 0 && curIdx < visibleRows.length - 1 ? visibleRows[curIdx + 1] : null;
+
+  const realmsHtml = (speciesObj.realms || []).map(code => {
+    const r = REALM_BY_CODE[code];
+    return `<span class="tag-chip" style="${r ? `border-color:${r.color}55;` : ""}" title="${esc(r?.label || code)}">${esc(code)}</span>`;
+  }).join(" ") || `<span class="coords">—</span>`;
+
+  const navStripHtml = visibleRows.length > 1 && curIdx >= 0
+    ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);">
+         <button type="button" class="btn ghost sm" data-ck-step="prev" ${prevSp ? "" : "disabled"}>‹ Anterior</button>
+         <span class="coords" style="font-family:var(--font-mono); font-variant-numeric:tabular-nums;">${curIdx + 1} / ${visibleRows.length}</span>
+         <button type="button" class="btn ghost sm" data-ck-step="next" ${nextSp ? "" : "disabled"}>Próxima ›</button>
+       </div>`
+    : "";
 
   const removeMeta = () => {
     state.checklistMeta = (state.checklistMeta || []).filter(
@@ -580,127 +607,208 @@ export function openChecklistAnnotation(speciesObj) {
     );
   };
 
-  openModal({
-    title: `Checklist — ${speciesObj.species}`,
-    fields: [
-      { key: "typeHerbarium", label: "Herbário(s) do tipo (ex.: K, C, CBS, FLOR, IAN)", half: true },
-      {
-        key: "typeExamined",
-        label: "Tipo examinado?",
-        type: "select",
-        half: true,
-        options: [["nao", "Não"], ["sim", "Sim — tipo examinado ✓"]],
-      },
-      {
-        key: "genbank5Loci",
-        label: "Cobertura GenBank (pública)",
-        type: "select",
-        half: true,
-        options: [
-          ["nao", "Não / desconhecido"],
-          ["parcial", "Parcial (< 5 loci)"],
-          ["sim", "Sim — 5 loci completos"],
-        ],
-      },
-      {
-        key: "publicGenome",
-        label: "Genoma público (NCBI)?",
-        type: "select",
-        half: true,
-        options: [["nao", "Não / desconhecido"], ["sim", "Sim — genoma disponível"]],
-      },
-      {
-        key: "inDataset1",
-        label: "Dataset 1 (multi-locus gênero)",
-        type: "select",
-        half: true,
-        options: [["nao", "Não"], ["sim", "Incluída no Dataset 1"]],
-      },
-      {
-        key: "inDataset2",
-        label: "Dataset 2 (filogenômico)",
-        type: "select",
-        half: true,
-        options: [["nao", "Não"], ["sim", "Incluída no Dataset 2"]],
-      },
-      { key: "notes", label: "Notas (acessos GenBank/GCA, empréstimo, sinonímias)", type: "textarea" },
-    ],
-    values: {
-      typeHerbarium: existing?.typeHerbarium || "",
-      typeExamined: existing?.typeExamined === true || existing?.typeExamined === "sim" ? "sim" : "nao",
-      genbank5Loci: gbInit,
-      publicGenome: genomeInit,
-      inDataset1: existing?.inDataset1 === true || existing?.inDataset1 === "sim" ? "sim" : "nao",
-      inDataset2: existing?.inDataset2 === true || existing?.inDataset2 === "sim" ? "sim" : "nao",
-      notes: existing?.notes || "",
-    },
-    dirtyLists: ["checklistMeta"],
-    saveViews: ["manu"],
-    onOpen: wrap => {
-      const info = document.createElement("div");
-      info.className = "imp-note";
-      const localCodes = [
-        ...match.collections.map(c => c.code || c.voucher || c.id),
-        ...match.samples.map(s => [s.collection, s.catalogNumber].filter(Boolean).join(" ") || s.id),
-      ].filter(Boolean);
-      info.innerHTML = `
-        <b>${italico(speciesObj.species)}</b> · ${esc(speciesObj.suborder)} · Hospedeiro: ${italico(speciesObj.host)}<br>
-        Reinos: <b>${esc((speciesObj.realms || []).join(", "))}</b> · ${esc(speciesObj.locality)} · ${esc(speciesObj.reference)}
-        ${speciesObj.symbiontNote ? `<br><i>Nota YLS/simbionte:</i> ${esc(speciesObj.symbiontNote)}` : ""}
-        ${localCodes.length ? `<br><b>Vouchers locais (${localCodes.length}):</b> ${esc(localCodes.slice(0, 8).join(", "))}${localCodes.length > 8 ? "…" : ""}` : ""}
-        <div class="coords" style="margin-top:4px; white-space:normal;">Overlay esparso: deixe tudo em branco/Não para armazenar 0 bytes no Firestore.</div>`;
-      wrap.prepend(info);
-    },
-    onSave: d => {
-      const typeHerbarium = String(d.typeHerbarium || "").trim();
-      const typeExamined = d.typeExamined === "sim";
-      const genbank5Loci = d.genbank5Loci === "sim" ? true : (d.genbank5Loci === "parcial" ? "parcial" : false);
-      const publicGenome = d.publicGenome === "sim";
-      const inDataset1 = d.inDataset1 === "sim";
-      const inDataset2 = d.inDataset2 === "sim";
-      const notes = String(d.notes || "").trim();
+  const commitForm = form => {
+    if (!form) return "noop";
+    const fd = new FormData(form);
+    const typeHerbarium = String(fd.get("typeHerbarium") || "").trim();
+    const typeExamined = fd.get("typeExamined") === "sim";
+    const gbVal = String(fd.get("genbank5Loci") || "nao");
+    const genbank5Loci = gbVal === "sim" ? true : (gbVal === "parcial" ? "parcial" : false);
+    const publicGenome = fd.get("publicGenome") === "sim";
+    const inDataset1 = fd.get("inDataset1") === "sim";
+    const inDataset2 = fd.get("inDataset2") === "sim";
+    const notes = String(fd.get("notes") || "").trim();
 
-      const hasAny = Boolean(
-        typeHerbarium || typeExamined || genbank5Loci || publicGenome || inDataset1 || inDataset2 || notes,
-      );
+    const hasAny = Boolean(
+      typeHerbarium || typeExamined || genbank5Loci || publicGenome || inDataset1 || inDataset2 || notes,
+    );
 
-      if (!Array.isArray(state.checklistMeta)) state.checklistMeta = [];
-      if (!hasAny) {
-        if (existing) {
+    if (!Array.isArray(state.checklistMeta)) state.checklistMeta = [];
+    if (!hasAny) {
+      if (existing) {
+        removeMeta();
+        save({ dirtyLists: ["checklistMeta"], views: ["pesquisa", "manu"] });
+        markDirty(["pesquisa", "manu"]);
+        renderDirty();
+        toast("Anotação removida (0 bytes no Firestore).");
+        return "removed";
+      }
+      return "noop";
+    }
+
+    const entry = {
+      id: speciesObj.id,
+      ...(typeHerbarium ? { typeHerbarium } : {}),
+      ...(typeExamined ? { typeExamined: true } : {}),
+      ...(genbank5Loci === true
+        ? { genbank5Loci: true, hasGenbank: true, loci: [...LOCUS_KEYS] }
+        : genbank5Loci === "parcial"
+          ? { genbank5Loci: "parcial", hasGenbank: true }
+          : {}),
+      ...(publicGenome ? { publicGenome: true, hasGenome: true } : {}),
+      ...(inDataset1 ? { inDataset1: true } : {}),
+      ...(inDataset2 ? { inDataset2: true } : {}),
+      ...(notes ? { notes } : {}),
+    };
+
+    const idx = state.checklistMeta.findIndex(
+      m => m && (m.id === speciesObj.id || m.speciesId === speciesObj.id || m.checklistId === speciesObj.id),
+    );
+    if (idx >= 0) state.checklistMeta[idx] = entry;
+    else state.checklistMeta.push(entry);
+
+    save({ dirtyLists: ["checklistMeta"], views: ["pesquisa", "manu"] });
+    markDirty(["pesquisa", "manu"]);
+    renderDirty();
+    toast(`Anotação salva para ${speciesObj.species}.`);
+    return "saved";
+  };
+
+  const bodyHTML = `
+    <div data-ck-drawer-body style="display:contents;">
+      ${navStripHtml}
+      <div class="drawer-props">
+        <div class="drawer-prop">
+          <span class="drawer-prop-label">Hospedeiro</span>
+          <div class="drawer-prop-val">${italico(speciesObj.host || "—")}</div>
+        </div>
+        <div class="drawer-prop">
+          <span class="drawer-prop-label">Estratégia</span>
+          <div class="drawer-prop-val">${lifestyleBadgeHtml(speciesObj)}</div>
+        </div>
+        <div class="drawer-prop">
+          <span class="drawer-prop-label">Reinos (BioGeoBEARS)</span>
+          <div class="drawer-prop-val"><div class="tag-row">${realmsHtml}</div></div>
+        </div>
+        <div class="drawer-prop">
+          <span class="drawer-prop-label">Referência</span>
+          <div class="drawer-prop-val" style="font-size:12px;">${esc(speciesObj.reference || "—")}</div>
+        </div>
+      </div>
+      ${speciesObj.symbiontNote ? `<div class="imp-note" style="margin:0;"><b>Nota YLS/simbionte:</b> ${esc(speciesObj.symbiontNote)}</div>` : ""}
+      ${localCodes.length ? `<div class="imp-note" style="margin:0;"><b>Vouchers locais (${localCodes.length}):</b> <span class="code-mono">${esc(localCodes.slice(0, 8).join(", "))}${localCodes.length > 8 ? "…" : ""}</span></div>` : ""}
+
+      <form id="ck-drawer-form" style="display:flex; flex-direction:column; gap:12px; min-width:0;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:12px; min-width:0;">
+          <div class="field">
+            <label for="ck-f-herb">Herbário(s) do tipo</label>
+            <input id="ck-f-herb" name="typeHerbarium" type="text" value="${esc(existing?.typeHerbarium || "")}" placeholder="Ex.: K, C, CBS, FLOR, IAN">
+          </div>
+          <div class="field">
+            <label for="ck-f-exam">Tipo examinado?</label>
+            <select id="ck-f-exam" name="typeExamined">
+              <option value="nao"${typeExamInit === "nao" ? " selected" : ""}>Não</option>
+              <option value="sim"${typeExamInit === "sim" ? " selected" : ""}>Sim — tipo examinado ✓</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:12px; min-width:0;">
+          <div class="field">
+            <label for="ck-f-gb">Cobertura GenBank (pública)</label>
+            <select id="ck-f-gb" name="genbank5Loci">
+              <option value="nao"${gbInit === "nao" ? " selected" : ""}>Não / desconhecido</option>
+              <option value="parcial"${gbInit === "parcial" ? " selected" : ""}>Parcial (&lt; 5 loci)</option>
+              <option value="sim"${gbInit === "sim" ? " selected" : ""}>Sim — 5 loci completos</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ck-f-gen">Genoma público (NCBI)?</label>
+            <select id="ck-f-gen" name="publicGenome">
+              <option value="nao"${genomeInit === "nao" ? " selected" : ""}>Não / desconhecido</option>
+              <option value="sim"${genomeInit === "sim" ? " selected" : ""}>Sim — genoma disponível</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:12px; min-width:0;">
+          <div class="field">
+            <label for="ck-f-ds1">Dataset 1 (multi-locus gênero)</label>
+            <select id="ck-f-ds1" name="inDataset1">
+              <option value="nao"${ds1Init === "nao" ? " selected" : ""}>Não</option>
+              <option value="sim"${ds1Init === "sim" ? " selected" : ""}>Incluída no Dataset 1</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ck-f-ds2">Dataset 2 (filogenômico)</label>
+            <select id="ck-f-ds2" name="inDataset2">
+              <option value="nao"${ds2Init === "nao" ? " selected" : ""}>Não</option>
+              <option value="sim"${ds2Init === "sim" ? " selected" : ""}>Incluída no Dataset 2</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="ck-f-notes">Notas (acessos GenBank/GCA, empréstimo, sinonímias)</label>
+          <textarea id="ck-f-notes" name="notes" rows="3">${esc(existing?.notes || "")}</textarea>
+        </div>
+
+        <div class="coords" style="white-space:normal;">Overlay esparso: deixe tudo em branco/Não para armazenar 0 bytes no Firestore.</div>
+      </form>
+    </div>`;
+
+  const footerHTML = `
+    <div data-ck-drawer-foot style="display:contents;">
+      ${existing ? `<button type="button" class="btn danger sm" data-ck-drawer-delete style="margin-right:auto;">Remover</button>` : ""}
+      <button type="button" class="btn ghost sm" data-close-drawer>Fechar</button>
+      ${nextSp ? `<button type="button" class="btn ghost sm" data-ck-save-next>Salvar &amp; próxima ›</button>` : ""}
+      <button type="submit" form="ck-drawer-form" class="btn primary sm" data-ck-drawer-save>Salvar</button>
+    </div>`;
+
+  return {
+    eyebrow: "Checklist Global · Apêndice 1",
+    titleHTML: `<em class="sp-name">${esc(speciesObj.species)}</em>`,
+    subtitle: [speciesObj.suborder, speciesObj.locality].filter(Boolean).join(" · "),
+    bodyHTML,
+    footerHTML,
+    onMount: (bodyEl, footEl) => {
+      const bodyWrap = bodyEl?.querySelector("[data-ck-drawer-body]");
+      const footWrap = footEl?.querySelector("[data-ck-drawer-foot]");
+      const form = bodyEl?.querySelector("#ck-drawer-form");
+
+      form?.addEventListener("submit", e => {
+        e.preventDefault();
+        commitForm(form);
+        closeDrawer();
+      });
+
+      bodyWrap?.addEventListener("click", e => {
+        const stepBtn = e.target.closest("[data-ck-step]");
+        if (!stepBtn) return;
+        const target = stepBtn.dataset.ckStep === "prev" ? prevSp : nextSp;
+        if (target) {
+          if (bodyEl) bodyEl.scrollTop = 0;
+          updateDrawer(buildChecklistDrawerOpts(target));
+        }
+      });
+
+      footWrap?.addEventListener("click", e => {
+        if (e.target.closest("[data-ck-drawer-delete]")) {
           removeMeta();
-          toast("Anotação removida (0 bytes no Firestore).");
+          save({ dirtyLists: ["checklistMeta"], views: ["pesquisa", "manu"] });
+          markDirty(["pesquisa", "manu"]);
+          renderDirty();
+          toast("Anotação removida.");
+          closeDrawer();
           return;
         }
-        return "noop";
-      }
-
-      const entry = {
-        id: speciesObj.id,
-        ...(typeHerbarium ? { typeHerbarium } : {}),
-        ...(typeExamined ? { typeExamined: true } : {}),
-        ...(genbank5Loci === true
-          ? { genbank5Loci: true, hasGenbank: true, loci: [...LOCUS_KEYS] }
-          : genbank5Loci === "parcial"
-            ? { genbank5Loci: "parcial", hasGenbank: true }
-            : {}),
-        ...(publicGenome ? { publicGenome: true, hasGenome: true } : {}),
-        ...(inDataset1 ? { inDataset1: true } : {}),
-        ...(inDataset2 ? { inDataset2: true } : {}),
-        ...(notes ? { notes } : {}),
-      };
-
-      const idx = state.checklistMeta.findIndex(
-        m => m && (m.id === speciesObj.id || m.speciesId === speciesObj.id || m.checklistId === speciesObj.id),
-      );
-      if (idx >= 0) state.checklistMeta[idx] = entry;
-      else state.checklistMeta.push(entry);
-      toast(`Anotação salva para ${speciesObj.species}.`);
+        if (e.target.closest("[data-ck-save-next]")) {
+          commitForm(form);
+          if (nextSp) {
+            if (bodyEl) bodyEl.scrollTop = 0;
+            updateDrawer(buildChecklistDrawerOpts(nextSp));
+          } else {
+            closeDrawer();
+          }
+        }
+      });
     },
-    onDelete: existing ? () => {
-      removeMeta();
-      toast("Anotação removida.");
-    } : undefined,
-  });
+  };
+}
+
+export function openChecklistAnnotation(speciesObj) {
+  if (!speciesObj || !speciesObj.id) return null;
+  return openDrawer(buildChecklistDrawerOpts(speciesObj));
 }
 
 function bindChecklistEvents(containerEl) {
@@ -1159,7 +1267,7 @@ export function openTaxonEditor(taxon = null) {
     fields,
     values,
     dirtyLists: ["taxa"],
-    saveViews: ["manu", "dash"],
+    saveViews: ["pesquisa", "hoje", "manu", "dash"],
     onOpen: wrap => {
       const det = wrap.querySelector("details.mais-campos");
       if (det) {
@@ -1463,8 +1571,8 @@ export function openImageJModal(taxonId = null) {
           formatted: v.formatted,
           n: v.n,
         }));
-        save({ dirtyLists: ["taxa"], views: ["manu", "dash"] });
-        markDirty(["manu", "dash"]);
+        save({ dirtyLists: ["taxa"], views: ["pesquisa", "hoje", "manu", "dash"] });
+        markDirty(["pesquisa", "hoje", "manu", "dash"]);
         renderDirty();
         savedEl.textContent = `✓ Salvo em ${t.name} (${stMeta?.label || stKey}, n = ${lastResult.n})`;
         toast(`Medidas de ${stMeta?.label || stKey} salvas em ${t.name}.`);

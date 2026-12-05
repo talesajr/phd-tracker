@@ -39,6 +39,10 @@ export const PREF_MAT_CONFIG = "phd-mat-config";
 export const PREF_ETQ_CONFIG = "phd-etq-config";
 export const PREF_LAST_FIELD = "phd-last-field";
 export const PREF_CULT_FILTER = "phd-cult-filter";
+export const PREF_RAIL_COLLAPSED = "phd-rail-collapsed";
+export const PREF_ACAD_SUB = "phd-acad-sub";
+export const PREF_FUND_SUB = "phd-fund-sub";
+export const PREF_ISLAND_MODE = "phd-island-mode";
 
 export const USD_BRL_DEFAULT = 5.17;
 
@@ -58,6 +62,8 @@ export const LISTS = [
   "cultures",
   "taxa",
   "checklistMeta",
+  "courses",
+  "meetings",
   "settings",
 ];
 
@@ -82,7 +88,17 @@ export function currentQuarter() {
 }
 export const CURQ = currentQuarter();
 
-export const VIEWS = new Set(["dash", "cron", "coll", "fund", "manu", "trip", "mapa"]);
+export const VIEWS = new Set(["hoje", "academico", "acervo", "campo", "pesquisa", "recursos"]);
+
+export const LEGACY_VIEW_MAP = {
+  dash: { view: "hoje" },
+  cron: { view: "academico", sub: "cron" },
+  coll: { view: "acervo", sub: "mine" },
+  trip: { view: "campo", sub: "expedicoes" },
+  mapa: { view: "campo", sub: "mapa" },
+  manu: { view: "pesquisa", sub: "manu" },
+  fund: { view: "recursos", sub: "grants" },
+};
 
 export const TRIP_STATUS = {
   ideia: ["b-warn", "Ideia"],

@@ -64,16 +64,21 @@ import {
 import {
   $,
   capturarGPS,
+  closeDrawer,
   closeModal,
   confirmDialog,
   icon,
+  isDrawerOpen,
   markDirty,
+  openDrawer,
   openModal,
+  refreshDynamicIsland,
   registerView,
   renderDirty,
   setUndoHandler,
   switchView,
   toast,
+  updateDrawer,
 } from "../ui.js";
 import {
   openCultureCheckModal,
@@ -86,6 +91,7 @@ let collQuery = "";
 let collSoHemiptera = lsGet(PREF_COLL_HEMI) === "1";
 let collView = lsGet(PREF_COLL_VIEW) === "planilha" ? "planilha" : "lista";
 let collFiltro = null; // { id, rotulo, scope?, fn? } da verificação aplicada à lista/planilha
+let activeSpecimenDrawer = null; // { kind: "mine"|"ext", id: string } quando o painel lateral está aberto
 const collSort = { mine: { key: "date", dir: "desc" }, ext: { key: "collection", dir: "asc" } };
 
 const COLLATOR_NAT = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
@@ -927,9 +933,10 @@ export function undo() {
       arr.splice(Math.min(index ?? arr.length, arr.length), 0, dados);
     }
   });
-  save({ dirtyLists: [op.lista], views: ["coll", "dash", "mapa", "trip"] });
-  markDirty(["coll", "dash", "mapa", "trip"]);
+  save({ dirtyLists: [op.lista], views: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"] });
+  markDirty(["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"]);
   renderDirty();
+  refreshDynamicIsland();
   toast(`Desfeito: ${op.label}`);
 }
 
@@ -997,7 +1004,7 @@ function ensureGridDatalist(listId) {
     holder = document.createElement("div");
     holder.id = "coll-grid-dls";
     holder.hidden = true;
-    ($("#view-coll") || document.body).appendChild(holder);
+    ($("#view-acervo") || $("#view-coll") || document.body).appendChild(holder);
   }
   let dl = document.getElementById(listId);
   const needsRefresh = !dl || (listId === "dl-sites" && dlSitesRev !== getStateRevision());
@@ -1548,18 +1555,41 @@ function bindListaScroll(wrap) {
   }, { passive: true });
 }
 
+function setCollSegTabLabel(btn, text, active) {
+  if (!btn) return;
+  btn.classList.toggle("active", active);
+  btn.setAttribute("aria-selected", active ? "true" : "false");
+  const lbl = btn.querySelector(".exp-tab-label");
+  if (lbl) {
+    lbl.textContent = text;
+    const tip = btn.querySelector(".v-tip");
+    if (tip) tip.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
+function syncOpenSpecimenDrawer() {
+  if (!activeSpecimenDrawer || !isDrawerOpen()) return;
+  const { kind, id } = activeSpecimenDrawer;
+  const exists = kind === "mine"
+    ? Boolean(collectionById(id))
+    : state.samples.some(x => x && x.id === id);
+  if (exists) openSpecimenDrawer(kind, id, { update: true });
+  else closeDrawer();
+}
+
 export function renderColl() {
   const isCult = collSub === "cult";
   const mine = collSub === "mine";
   if (mine) listaDups = codigosDuplicados();
 
-  document.querySelectorAll("#coll-seg button").forEach(b => b.classList.toggle("active", b.dataset.sub === collSub));
   const btnMine = $("#coll-seg [data-sub=mine]");
   const btnCult = $("#coll-seg [data-sub=cult]");
   const btnExt = $("#coll-seg [data-sub=ext]");
-  if (btnMine) btnMine.textContent = `Minhas coletas (${state.collections.length})`;
-  if (btnCult) btnCult.textContent = `Culturas (BOD) (${(state.cultures || []).length})`;
-  if (btnExt) btnExt.textContent = `Amostras em coleções (${state.samples.length})`;
+  setCollSegTabLabel(btnMine, `Coletas (${state.collections.length})`, collSub === "mine");
+  setCollSegTabLabel(btnCult, `Culturas BOD (${(state.cultures || []).length})`, collSub === "cult");
+  setCollSegTabLabel(btnExt, `Herbários (${state.samples.length})`, collSub === "ext");
 
   const setHidden = (sel, hide) => {
     const el = $(sel);
@@ -1588,7 +1618,7 @@ export function renderColl() {
     hintEl.textContent = isCult
       ? "Culturas vivas e checagens semanais na BOD 25 °C (protocolo de 12 semanas)."
       : mine
-        ? "Clique numa linha para ver/editar todos os campos."
+        ? "Clique numa linha para inspecionar no painel lateral ou mude para Planilha."
         : "Espécimes examinados ou emprestados de herbários (FLOR, IAN, K, C, CBS…).";
   }
 
@@ -1603,6 +1633,7 @@ export function renderColl() {
     setHidden("#coll-selbar", true);
     const cultEl = $("#coll-cultures");
     if (cultEl) renderCultures(cultEl);
+    syncOpenSpecimenDrawer();
     return;
   }
 
@@ -1649,6 +1680,7 @@ export function renderColl() {
     renderGrid(rows, gridColsVisiveis(), sort); // sempre desenha: a linha em branco serve para cadastrar
     empty.style.display = "none";
     $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`;
+    syncOpenSpecimenDrawer();
     return;
   }
 
@@ -1705,6 +1737,7 @@ export function renderColl() {
     ? (mine ? "Nenhuma coleta corresponde aos filtros atuais." : "Nenhuma amostra corresponde aos filtros atuais.")
     : (mine ? "Nenhuma coleta registrada ainda — use “+ Nova coleta” no campo." : "Nenhuma amostra de coleção cadastrada ainda.");
   $("#coll-count").textContent = `${rows.length} de ${base.length} ${mine ? "coletas" : "amostras"}`;
+  syncOpenSpecimenDrawer();
 }
 
 /* ================= edição de célula e ações da planilha ================= */
@@ -1747,9 +1780,10 @@ function gridCommit(input) {
     pushUndo("Nova linha", gridLista(), [{ id: rec.id, before: null }]);
     gridFoco = { id: rec.id, key: col.key };
     gridActiveEditor = null;
-    save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["coll", "dash", "mapa", "trip"] });
-    markDirty(["coll", "dash", "mapa", "trip"]);
+    save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"] });
+    markDirty(["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"]);
     renderDirty();
+    refreshDynamicIsland();
     return;
   }
 
@@ -1778,7 +1812,7 @@ function gridCommit(input) {
   pushUndo(`${col.label} de ${rec.code || rec.collection || "registro"}${extra}`, gridLista(), [{ id: rec.id, before: antes }]);
   syncGridUndoBtn();
   piscar();
-  save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["dash", "mapa", "trip"], deferPersist: true });
+  save({ dirtyLists: [gridLista()], dirtyIds: [rec.id], views: ["hoje", "campo", "dash", "mapa", "trip"], deferPersist: true });
   if (collSub === "mine" && col.key === "code") {
     const { oldK, newK } = updateCodeDupCache(antes.code, novo);
     gridDups = listaDups;
@@ -1802,9 +1836,10 @@ function gridExcluir() {
   entries.forEach(en => arr.splice(en.index, 1));
   pushUndo(`Exclusão de ${entries.length} ${nome}${entries.length > 1 ? "s" : ""}`, gridLista(), entries);
   gridSel.clear();
-  save({ dirtyLists: [gridLista()], views: ["coll", "dash", "mapa", "trip"] });
-  markDirty(["coll", "dash", "mapa", "trip"]);
+  save({ dirtyLists: [gridLista()], views: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"] });
+  markDirty(["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"]);
   renderDirty();
+  refreshDynamicIsland();
   toast(`${entries.length} ${nome}${entries.length > 1 ? "s excluídas" : " excluída"}.`, true);
 }
 
@@ -1826,7 +1861,7 @@ function gridPreencher() {
       },
     ],
     dirtyLists: [gridLista()],
-    saveViews: ["coll", "dash", "mapa", "trip"],
+    saveViews: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"],
     onSave: d => {
       const col = cols.find(c => c.key === d.col);
       const valor = normGridCell(col, d.value);
@@ -1841,10 +1876,281 @@ function gridPreencher() {
       });
       pushUndo(`${col.label} em ${mudar.length} ${mudar.length === 1 ? "linha" : "linhas"}`, gridLista(), entries);
       const pulou = alvos.length - mudar.length;
+      setTimeout(() => refreshDynamicIsland(), 0);
       toast(`${col.label}: preenchido em ${mudar.length} ${mudar.length === 1 ? "linha" : "linhas"}`
         + (pulou ? (pulou === 1 ? " (1 já tinha valor e ficou como estava)" : ` (${pulou} já tinham valor e ficaram como estavam)`) : "") + ".", true);
     },
   });
+}
+
+/* ================= Side-Peek Quick Inspector (Lista -> painel lateral) ================= */
+
+function locusStatusTone(val) {
+  const n = normTxt(val || "");
+  if (!n) return "";
+  if (n === "sequenciado" || n === "genbank") return "b-good";
+  if (n === "falhou") return "b-crit";
+  return "b-blue";
+}
+
+function buildSpecimenDrawerPayload(kind, r) {
+  const mine = kind === "mine";
+  const resolvedSite = mine ? (r.site || (r.siteId ? (siteById(r.siteId)?.name || "") : "")) : "";
+  const linkedTrip = r.tripId ? (state.trips || []).find(t => t && t.id === r.tripId) : null;
+  const url = photoUrl(r);
+  const safePhoto = url && isSafeHttpUrl(url) ? url : "";
+  const hasDirectPhoto = isSafeHttpUrl(r.photos);
+
+  const eyebrow = mine ? "Coleta de campo" : "Amostra em coleção";
+  const primaryCode = mine
+    ? (r.code || "Sem código")
+    : ([r.collection, r.catalogNumber].filter(Boolean).join(" ") || "Sem código");
+  const titleHTML = `<span class="code-mono">${esc(primaryCode)}</span>${r.currentId ? ` · <em class="sp-name">${esc(r.currentId)}</em>` : ""}`;
+  const subtitle = mine
+    ? ([r.locality || resolvedSite, r.date ? fmtDate(r.date) : ""].filter(Boolean).join(" · ") || "Sem localidade/data")
+    : ([r.locality, r.collDate].filter(Boolean).join(" · ") || r.source || "Amostra de herbário");
+
+  const hasCoords = numOk(r.lat) && numOk(r.lon);
+  const coordBits = [];
+  if (r.lat || r.lon) {
+    coordBits.push(`<span class="code-mono">${esc([r.lat, r.lon].filter(Boolean).join(", "))}</span>`);
+  }
+  if (mine && r.gpsAcc) coordBits.push(`<span class="coords">±${esc(r.gpsAcc)} m</span>`);
+  if (mine && r.altitude) coordBits.push(`<span class="coords">${esc(r.altitude)} m alt.</span>`);
+  const mapsUrl = hasCoords ? `https://www.google.com/maps?q=${encodeURIComponent(`${r.lat},${r.lon}`)}` : "";
+  const coordHtml = coordBits.length
+    ? `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;">${coordBits.join(" · ")}${mapsUrl ? ` <a href="${esc(mapsUrl)}" target="_blank" rel="noopener" class="css-link" style="font-size:11.5px;" title="Abrir coordenadas no Google Maps">Mapa ${icon("external", { size: 11 })}</a>` : ""}</div>`
+    : `<span class="coords">—</span>`;
+
+  const hostHtml = r.host || r.hostGroup
+    ? `${esc(r.host || "—")}${r.hostGroup ? `<div class="coords">${esc(r.hostGroup)}</div>` : ""}`
+    : `<span class="coords">—</span>`;
+
+  const sections = [];
+
+  // Badges de destaque no topo
+  const topBadges = [];
+  if (mine) {
+    if (isCophylogenyReady(r)) {
+      topBadges.push(`<span class="badge b-good cophylo-badge" title="Genomas de fungo e hospedeiro prontos (Obj. 5)"><i></i>Par cofilogenia ✓</span>`);
+    }
+    if (codigosDuplicados().has(normTxt(r.code))) {
+      topBadges.push(`<span class="dup-tag" style="display:inline-flex;align-items:center;gap:3px;">${icon("alert", { size: 11 })} Código repetido</span>`);
+    }
+    if (r.colltype) topBadges.push(`<span class="tag-chip">${esc(r.colltype)}</span>`);
+    if (r.photographed === "sim") {
+      topBadges.push(`<span class="tag-chip" style="display:inline-flex;align-items:center;gap:4px;">${icon("camera", { size: 11 })} Fotografada</span>`);
+    }
+  } else {
+    if (r.typeStatus) topBadges.push(`<span class="badge b-blue"><i></i>${esc(r.typeStatus)}</span>`);
+    if (r.source) topBadges.push(`<span class="tag-chip">${esc(r.source)}</span>`);
+  }
+  if (topBadges.length) {
+    sections.push(`<div class="tag-row" style="gap:6px;">${topBadges.join("")}</div>`);
+  }
+
+  // Grade estruturada de propriedades
+  const prop = (label, valHtml) => `
+    <div class="drawer-prop">
+      <span class="drawer-prop-label">${esc(label)}</span>
+      <div class="drawer-prop-val">${valHtml}</div>
+    </div>`;
+
+  if (mine) {
+    const modeDepth = [
+      r.surveyMode ? esc(r.surveyMode) : "",
+      r.emergenceDepthCm ? `<span class="code-mono">${esc(r.emergenceDepthCm)} cm</span>` : "",
+    ].filter(Boolean).join(" · ") || `<span class="coords">—</span>`;
+
+    const backupHtml = `
+      <div class="tag-row" style="gap:5px;">
+        <span class="badge ${r.silica === "sim" ? "b-good" : ""}"><i></i>Sílica ${r.silica === "sim" ? "✓" : "—"}</span>
+        <span class="badge ${r.ctab === "sim" ? "b-good" : ""}"><i></i>CTAB ${r.ctab === "sim" ? "✓" : "—"}</span>
+      </div>`;
+
+    const voucherHtml = [
+      r.voucher ? `<span class="code-mono">${esc(r.voucher)}</span>` : "",
+      r.barcode ? `<span class="coords">${esc(r.barcode)}</span>` : "",
+    ].filter(Boolean).join(" · ") || `<span class="coords">—</span>`;
+
+    const siteTripHtml = [
+      resolvedSite ? esc(resolvedSite) : "",
+      linkedTrip ? `<span class="coords">${esc(linkedTrip.title || linkedTrip.location || "Expedição")}</span>` : "",
+    ].filter(Boolean).join("<br>") || `<span class="coords">—</span>`;
+
+    sections.push(`
+      <div class="drawer-props">
+        ${prop("Hospedeiro & grupo", hostHtml)}
+        ${prop("Busca & profundidade", modeDepth)}
+        ${prop("Fase (morfo)", r.morphStage ? esc(r.morphStage) : `<span class="coords">—</span>`)}
+        ${prop("Substrato", r.substrate ? esc(r.substrate) : `<span class="coords">—</span>`)}
+        ${prop("GPS & altitude", coordHtml)}
+        ${prop("Backup molecular", backupHtml)}
+        ${prop("Voucher / barcode", voucherHtml)}
+        ${prop("Sítio & expedição", siteTripHtml)}
+      </div>`);
+
+    // Laboratório 5-loci & Cofilogenia
+    const lociHtml = LOCI.map(([k, rot]) => {
+      const val = String(r[k] || "").trim();
+      const tone = locusStatusTone(val);
+      return tone
+        ? `<span class="badge ${tone}" title="${esc(rot)}: ${esc(val)}"><i></i>${esc(rot)}: ${esc(val)}</span>`
+        : `<span class="tag-chip" style="color:var(--muted);" title="${esc(rot)}: não iniciado">${esc(rot)}: —</span>`;
+    }).join("");
+
+    const genomeRows = [
+      prop("DNA fungo", r.dna ? esc(r.dna) : `<span class="coords">—</span>`),
+      prop("Genoma fungo", r.genome ? `<span class="badge ${locusStatusTone(r.genome) || "b-blue"}"><i></i>${esc(r.genome)}</span>` : `<span class="coords">—</span>`),
+      prop("DNA hospedeiro", r.hostDna ? esc(r.hostDna) : `<span class="coords">—</span>`),
+      prop("Seq. hospedeiro", r.hostSeq ? `<span class="badge ${locusStatusTone(r.hostSeq) || "b-blue"}"><i></i>${esc(r.hostSeq)}</span>` : `<span class="coords">—</span>`),
+    ];
+    if (r.genbank) genomeRows.push(prop("GenBank fungo", `<span class="code-mono">${esc(r.genbank)}</span>`));
+    if (r.hostGenbank) genomeRows.push(prop("GenBank hospedeiro", `<span class="code-mono">${esc(r.hostGenbank)}</span>`));
+
+    sections.push(`
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <span class="drawer-prop-label" style="font-size:11.5px;">Laboratório · 5 loci &amp; genomas</span>
+          ${isCophylogenyReady(r) ? `<span class="badge b-good cophylo-badge"><i></i>Par cofilogenia ✓</span>` : ""}
+        </div>
+        <div class="tag-row" style="gap:5px;">${lociHtml}</div>
+        <div class="drawer-props">${genomeRows.join("")}</div>
+      </div>`);
+
+    // Culturas vinculadas
+    const linkedCults = culturesForCollection(r.id);
+    const cultItemsHtml = linkedCults.length
+      ? linkedCults.map(cu => `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 11px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);">
+            <div style="min-width:0;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="code-mono" style="font-weight:600; font-size:12.5px;">${esc(cu.code || "Cultura")}</span>
+                ${cu.phase ? `<span class="tag-chip">${esc(cu.phase)}</span>` : ""}
+                ${cu.inpaFungosCode ? `<span class="code-mono" style="font-size:11.5px; color:var(--good-text);">${esc(cu.inpaFungosCode)}</span>` : ""}
+              </div>
+              <div class="coords" style="margin-top:2px;">${[cu.media, cu.startDate ? fmtDate(cu.startDate) : ""].filter(Boolean).map(esc).join(" · ")}</div>
+            </div>
+            <button type="button" class="btn ghost sm" data-specimen-check-cult="${esc(cu.id)}">${icon("check", { size: 12 })} Checar</button>
+          </div>`).join("")
+      : (r.culture || r.cultureCode
+          ? `<div class="coords" style="white-space:normal;">Status na planilha: <b>${esc(r.culture || "—")}</b>${r.cultureCode ? ` · <span class="code-mono">${esc(r.cultureCode)}</span>` : ""}</div>`
+          : `<div class="coords" style="white-space:normal;">Nenhuma cultura viva vinculada ainda.</div>`);
+
+    sections.push(`
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span class="drawer-prop-label" style="font-size:11.5px;">Culturas vinculadas (${linkedCults.length})</span>
+        </div>
+        ${cultItemsHtml}
+      </div>`);
+  } else {
+    const collCat = [
+      r.collection ? `<span class="code-mono">${esc(r.collection)}</span>` : "",
+      r.catalogNumber ? `<span class="code-mono">${esc(r.catalogNumber)}</span>` : "",
+    ].filter(Boolean).join(" · ") || `<span class="coords">—</span>`;
+
+    const loanHtml = r.loanReturnDate
+      ? (r.loanReturned === "sim" || r.loanReturned === true
+          ? `<span class="badge b-good"><i></i>Devolvido</span>`
+          : `Prazo: <b>${esc(fmtDate(r.loanReturnDate))}</b>`)
+      : `<span class="coords">—</span>`;
+
+    sections.push(`
+      <div class="drawer-props">
+        ${prop("Coleção / catálogo", collCat)}
+        ${prop("Hospedeiro & grupo", hostHtml)}
+        ${prop("Coletor & data", [r.collector, r.collDate].filter(Boolean).map(esc).join(" · ") || `<span class="coords">—</span>`)}
+        ${prop("Determinador & data", [r.determiner, r.detDate].filter(Boolean).map(esc).join(" · ") || `<span class="coords">—</span>`)}
+        ${prop("Coordenadas GPS", coordHtml)}
+        ${prop("Empréstimo", loanHtml)}
+        ${prop("Museômica / DNA", r.museomicsStatus ? esc(r.museomicsStatus) : `<span class="coords">—</span>`)}
+        ${prop("GenBank", r.genbank ? `<span class="code-mono">${esc(r.genbank)}</span>` : `<span class="coords">—</span>`)}
+      </div>`);
+    if (linkedTrip) {
+      sections.push(`<div class="coords" style="white-space:normal;">Visita vinculada: <b>${esc(linkedTrip.title || linkedTrip.location || "Herbário")}</b></div>`);
+    }
+  }
+
+  // Fotos no Drive
+  if (safePhoto) {
+    sections.push(`
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <a href="${esc(safePhoto)}" target="_blank" rel="noopener" class="btn ghost sm">
+          ${icon(hasDirectPhoto ? "camera" : "search", { size: 14 })}
+          <span>${hasDirectPhoto ? "Abrir pasta de fotos no Drive" : `Procurar “${esc(primaryCode)}” no Drive`}</span>
+          ${icon("external", { size: 12 })}
+        </a>
+      </div>`);
+  }
+
+  // Notas
+  if (r.notes) {
+    sections.push(`
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <span class="drawer-prop-label" style="font-size:11.5px;">Notas</span>
+        <div style="padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2); font-size:13px; line-height:1.5; color:var(--ink-1); white-space:pre-wrap; overflow-wrap:anywhere;">${esc(r.notes)}</div>
+      </div>`);
+  }
+
+  const footerHTML = `<div data-specimen-drawer-foot style="display:contents;">`
+    + (mine
+      ? `<button type="button" class="btn ghost sm" data-specimen-label>${icon("fileText", { size: 14 })} Etiqueta PDF</button>
+         <button type="button" class="btn ghost sm" data-specimen-isolate>${icon("flask", { size: 14 })} + Isolar cultura</button>
+         <button type="button" class="btn primary sm" data-specimen-edit>Editar completo</button>`
+      : `<button type="button" class="btn ghost sm" data-close-drawer>Fechar</button>
+         <button type="button" class="btn primary sm" data-specimen-edit>Editar completo</button>`)
+    + `</div>`;
+
+  return {
+    eyebrow,
+    titleHTML,
+    subtitle,
+    bodyHTML: `<div data-specimen-drawer-body style="display:contents;">${sections.join("")}</div>`,
+    footerHTML,
+  };
+}
+
+export function openSpecimenDrawer(sub, id, { update = false } = {}) {
+  const kind = sub === "ext" ? "ext" : "mine";
+  const rec = kind === "mine" ? collectionById(id) : state.samples.find(x => x && x.id === id);
+  if (!rec) return null;
+
+  activeSpecimenDrawer = { kind, id };
+  const payload = buildSpecimenDrawerPayload(kind, rec);
+  const opts = {
+    ...payload,
+    onMount: (bodyEl, footEl) => {
+      bodyEl?.querySelector("[data-specimen-drawer-body]")?.addEventListener("click", e => {
+        const chkBtn = e.target.closest("[data-specimen-check-cult]");
+        if (chkBtn) {
+          openCultureCheckModal(chkBtn.dataset.specimenCheckCult);
+        }
+      });
+      footEl?.querySelector("[data-specimen-drawer-foot]")?.addEventListener("click", e => {
+        if (e.target.closest("[data-specimen-edit]")) {
+          openRecord(kind, id);
+          return;
+        }
+        if (e.target.closest("[data-specimen-isolate]")) {
+          openCultureEditor(null, { collectionId: id });
+          return;
+        }
+        if (e.target.closest("[data-specimen-label]")) {
+          const cur = collectionById(id);
+          if (cur) abrirEtiquetas({ regs: [cur], mine: true });
+        }
+      });
+    },
+    onClose: ({ replaced } = {}) => {
+      if (!replaced) activeSpecimenDrawer = null;
+    },
+  };
+
+  if (update && isDrawerOpen()) {
+    return updateDrawer(opts);
+  }
+  return openDrawer(opts);
 }
 
 /* ================= criação / edição por modal ================= */
@@ -1857,7 +2163,7 @@ const sampleTemDados = d => !!(
   || String(d.locality || "").trim()
 );
 
-function openNewCollectionModal({ forceCampo = false } = {}) {
+function openNewCollectionModal({ forceCampo = false, gps = null } = {}) {
   const campo = forceCampo || modoCampo();
   const last = loadLastField();
   const hasLast = hasLastFieldValues(last);
@@ -1873,13 +2179,33 @@ function openNewCollectionModal({ forceCampo = false } = {}) {
       }
     : {};
 
+  const hasPresetGps = Boolean(
+    gps && typeof gps === "object"
+    && String(gps.lat ?? "").trim() !== ""
+    && String(gps.lon ?? "").trim() !== "",
+  );
+  if (hasPresetGps) {
+    const latNum = Number(gps.lat);
+    const lonNum = Number(gps.lon);
+    initialValues.lat = Number.isFinite(latNum) ? latNum.toFixed(6) : String(gps.lat).trim();
+    initialValues.lon = Number.isFinite(lonNum) ? lonNum.toFixed(6) : String(gps.lon).trim();
+    const rawAcc = gps.gpsAcc ?? gps.acc;
+    if (rawAcc !== undefined && rawAcc !== null && String(rawAcc).trim() !== "") {
+      initialValues.gpsAcc = String(rawAcc).trim();
+    }
+    const rawAlt = gps.altitude ?? gps.alt;
+    if (rawAlt !== undefined && rawAlt !== null && String(rawAlt).trim() !== "") {
+      initialValues.altitude = String(rawAlt).trim();
+    }
+  }
+
   openModal({
     title: campo ? "Nova coleta · modo campo" : "Nova coleta",
     fields: collFields({ campo }),
     values: initialValues,
     onAction: makeModalAction(null),
     dirtyLists: ["collections"],
-    saveViews: ["coll", "dash", "mapa", "trip"],
+    saveViews: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"],
     onOpen: wrap => {
       decorateModalButtons(wrap);
       wireTripPrefill(wrap);
@@ -1916,7 +2242,16 @@ function openNewCollectionModal({ forceCampo = false } = {}) {
           }
         });
       }
-      if (campo) startModalGPS(); // no notebook a posição seria a de casa: não captura sozinho
+      if (hasPresetGps) {
+        const st = wrap.querySelector('[data-status="gps"]');
+        if (st) {
+          const accTxt = initialValues.gpsAcc ? `±${initialValues.gpsAcc} m` : "GPS travado";
+          const altTxt = initialValues.altitude ? ` · ${initialValues.altitude} m alt.` : "";
+          st.textContent = `${accTxt}${altTxt} ✓ (GPS ao vivo)`;
+        }
+      } else if (campo) {
+        startModalGPS(); // no notebook a posição seria a de casa: não captura sozinho
+      }
     },
     onSave: d => {
       const rec = { id: uid(), ...normalizeMineRecord(d) };
@@ -1931,6 +2266,7 @@ function openNewCollectionModal({ forceCampo = false } = {}) {
         surveyMode: rec.surveyMode || "",
       });
       pushUndo("Nova coleta " + (rec.code || ""), "collections", [{ id: rec.id, before: null }]);
+      setTimeout(() => refreshDynamicIsland(), 0);
     },
   });
 }
@@ -1952,7 +2288,7 @@ export function openRecord(kind, id) {
     values: initialValues,
     onAction: makeModalAction(mine ? id : null),
     dirtyLists: [lista],
-    saveViews: ["coll", "dash", "mapa", "trip"],
+    saveViews: ["acervo", "hoje", "campo", "coll", "dash", "mapa", "trip"],
     onOpen: wrap => {
       decorateModalButtons(wrap);
       if (!mine) return;
@@ -1982,12 +2318,22 @@ export function openRecord(kind, id) {
       Object.assign(alvo, dados);
       SEARCH_CACHE.delete(alvo);
       pushUndo(mine ? "Edição de " + (alvo.code || "coleta") : "Edição de amostra", lista, [{ id, before: antes }]);
+      setTimeout(() => {
+        refreshDynamicIsland();
+        if (activeSpecimenDrawer && activeSpecimenDrawer.kind === kind && activeSpecimenDrawer.id === id && isDrawerOpen()) {
+          openSpecimenDrawer(kind, id, { update: true });
+        }
+      }, 0);
     },
     onDelete: () => {
       const i = state[lista].findIndex(x => x.id === id);
       if (i < 0) return;
       pushUndo("Exclusão", lista, [{ id, before: { ...state[lista][i] }, index: i }]);
       state[lista].splice(i, 1);
+      if (activeSpecimenDrawer && activeSpecimenDrawer.kind === kind && activeSpecimenDrawer.id === id && isDrawerOpen()) {
+        closeDrawer();
+      }
+      setTimeout(() => refreshDynamicIsland(), 0);
     },
   });
 }
@@ -2018,7 +2364,7 @@ export function setCollFilter(filtro, { view, sub } = {}) {
     collView = view;
     lsSet(PREF_COLL_VIEW, collView);
   }
-  markDirty("coll");
+  markDirty(["acervo", "coll"]);
 }
 
 export function clearCollFilter() {
@@ -2030,6 +2376,9 @@ export function clearCollFilter() {
 function onCollHide() {
   clearSearchDebounce();
   deactivateGridEditor({ commit: true });
+  if (activeSpecimenDrawer && isDrawerOpen()) {
+    closeDrawer();
+  }
 }
 
 let inited = false;
@@ -2037,6 +2386,7 @@ export function initColl() {
   if (inited) return;
   inited = true;
 
+  registerView("acervo", renderColl, { onHide: onCollHide });
   registerView("coll", renderColl, { onHide: onCollHide });
   setUndoHandler(undo);
   initGbifModal({ pushUndo });
@@ -2162,10 +2512,10 @@ export function initColl() {
       openCultureEditor(null, { collectionId: isoBtn.dataset.isolate });
       return;
     }
-    if (e.target.closest("a")) return; // link de fotos: deixa abrir sem entrar na edição
+    if (e.target.closest("a, button")) return; // link de fotos ou botão direto: não abre o inspetor
     const row = e.target.closest("tr.rowlink");
     if (!row) return;
-    openRecord(row.dataset.kind, row.dataset.id);
+    openSpecimenDrawer(row.dataset.kind, row.dataset.id);
   });
 
   const gridEl = $("#coll-grid");
@@ -2310,7 +2660,7 @@ export function initColl() {
 
   document.addEventListener("keydown", e => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
-    if (!$("#view-coll")?.classList.contains("active")) return;
+    if (!($("#view-acervo")?.classList.contains("active") || $("#view-coll")?.classList.contains("active"))) return;
     if (collSub === "cult") return;
     if (document.querySelector("dialog[open]") || !undoStack.length) return;
     const a = document.activeElement;
@@ -2334,7 +2684,7 @@ export function initColl() {
         onAction: makeModalAction(null),
         onOpen: wrap => decorateModalButtons(wrap),
         dirtyLists: ["samples"],
-        saveViews: ["coll", "dash"],
+        saveViews: ["acervo", "hoje", "coll", "dash"],
         onSave: d => {
           if (!sampleTemDados(d)) {
             toast("Preencha ao menos a coleção, catálogo, fonte, ID atual ou localidade da amostra.");
@@ -2343,6 +2693,7 @@ export function initColl() {
           const rec = { id: uid(), ...normalizeSampleRecord(d) };
           state.samples.push(rec);
           pushUndo("Nova amostra " + (rec.collection || ""), "samples", [{ id: rec.id, before: null }]);
+          setTimeout(() => refreshDynamicIsland(), 0);
         },
       });
     }
@@ -2386,18 +2737,18 @@ export function initColl() {
       const { unvalCults } = unvalidatedCulturesAudit();
       if (unvalCults.length > 0) {
         setCollSub("cult");
-        switchView("coll");
+        switchView("acervo");
         renderColl();
         return;
       }
       setCollFilter({ id, rotulo: v.rotulo, scope: "mine" }, { view: "planilha", sub: "mine" });
-      switchView("coll");
+      switchView("acervo");
       renderColl();
       return;
     }
     const targetSub = v.scope === "ext" ? "ext" : "mine";
     setCollFilter({ id, rotulo: v.rotulo, scope: targetSub }, { view: "planilha", sub: targetSub });
-    switchView("coll");
+    switchView("acervo");
     renderColl();
   });
 
@@ -2418,7 +2769,7 @@ export function initColl() {
         lsSet(PREF_COLL_HEMI, collSoHemiptera ? "1" : "0");
       }
     }
-    markDirty("coll");
+    markDirty(["acervo", "coll"]);
     renderColl();
     if (detail && typeof detail === "object") {
       if (collSub === "cult" && typeof detail.filter === "string" && /^[a-z0-9_-]+$/i.test(detail.filter)) {
@@ -2433,10 +2784,22 @@ export function initColl() {
     }
   });
 
-  window.addEventListener("phd:quick-capture", () => {
+  window.addEventListener("phd:quick-capture", e => {
+    const detail = e?.detail && typeof e.detail === "object" ? e.detail : null;
+    const rawGps = detail?.gps && typeof detail.gps === "object"
+      ? detail.gps
+      : (detail && (detail.lat != null || detail.lon != null) ? detail : null);
+    const gps = rawGps && rawGps.lat != null && rawGps.lon != null
+      ? {
+          lat: rawGps.lat,
+          lon: rawGps.lon,
+          gpsAcc: rawGps.gpsAcc ?? rawGps.acc ?? "",
+          altitude: rawGps.altitude ?? rawGps.alt ?? "",
+        }
+      : null;
     setCollSub("mine");
-    switchView("coll");
+    switchView("acervo");
     renderColl();
-    openNewCollectionModal({ forceCampo: true });
+    openNewCollectionModal({ forceCampo: true, gps });
   });
 }
