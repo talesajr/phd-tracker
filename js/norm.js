@@ -2,6 +2,7 @@
  * ZERO dependências de DOM ou window — importável tanto no navegador quanto no Node. */
 import {
   COLL_TYPES,
+  CULTURE_PHASES,
   DRIVE_SEARCH,
   HOST_FLAT,
   LISTS,
@@ -230,7 +231,7 @@ export function segItalico(nome) {
   let generoAberto = false;
   return String(nome).split(/\s+/).filter(Boolean).reduce((acc, tok) => {
     const limpo = tok.replace(/[,;]$/, "");
-    const acimaDeGenero = /(aceae|idae|inae|ini|ales|ineae|oidea|phyta|opsida|mycetes|mycota|optera|morpha)$/i.test(limpo);
+    const acimaDeGenero = /(aceae|idae|inae|ini|ales|ineae|oidea|phyta|opsida|mycetes|mycota|optera|iptera|morpha)$/i.test(limpo);
     const latino = !ROMANO.test(tok) && !acimaDeGenero && /^[A-Za-z][a-z\-]*[a-z]$/.test(limpo) && !/[—:]/.test(tok);
     let ital = false;
     if (latino && /^[A-Z]/.test(limpo)) { ital = true; generoAberto = true; }
@@ -347,4 +348,129 @@ export function utf8Bytes(str) {
   const s = String(str ?? "");
   if (_utf8Encoder) return _utf8Encoder.encode(s).length;
   return unescape(encodeURIComponent(s)).length;
+}
+
+/* ================= helpers puros de data UTC, genomas e culturas (Fase 2) ================= */
+
+const DAY_MS = 86400000;
+
+export function parseISODateUTC(iso) {
+  if (!iso || typeof iso !== "string") return null;
+  const m = iso.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
+  const ms = Date.UTC(y, mo - 1, da);
+  const check = new Date(ms);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== da) return null;
+  return ms;
+}
+
+export function diffDaysISO(fromISO, toISO) {
+  const a = parseISODateUTC(fromISO);
+  const b = parseISODateUTC(toISO);
+  if (a === null || b === null) return null;
+  return Math.round((b - a) / DAY_MS);
+}
+
+const FUNGUS_GENOME_ASSEMBLED = new Set(["montado", "BUSCO ok", "Funannotate", "GenBank"]);
+const FUNGUS_GENOME_READY = new Set(["sequenciado", "montado", "BUSCO ok", "Funannotate", "GenBank"]);
+const HOST_GENOME_READY = new Set(["montado", "sequenciado"]);
+
+export function isFungusGenomeAssembled(c) {
+  return FUNGUS_GENOME_ASSEMBLED.has(String(c?.genome || "").trim());
+}
+
+export function isFungusGenomeReady(c) {
+  return FUNGUS_GENOME_READY.has(String(c?.genome || "").trim());
+}
+
+export function isHostGenomeReady(c) {
+  return HOST_GENOME_READY.has(String(c?.hostSeq || "").trim());
+}
+
+export function isCophylogenyReady(c) {
+  return isFungusGenomeAssembled(c) && isHostGenomeReady(c);
+}
+
+const PHASE_RT = CULTURE_PHASES[0];
+const PHASE_BOD = CULTURE_PHASES[1];
+const MAINTENANCE_PHASES = new Set([CULTURE_PHASES[2], CULTURE_PHASES[3]]);
+
+export function cultureIncubationInfo(cult, todayISO = hojeLocal()) {
+  const refISO = parseISODateUTC(todayISO) !== null ? String(todayISO).trim().slice(0, 10) : hojeLocal();
+  const phase = String(cult?.phase || "").trim();
+  const startISO = parseISODateUTC(cult?.startDate) !== null ? String(cult.startDate).trim().slice(0, 10) : "";
+
+  const rawDaysStart = startISO ? diffDaysISO(startISO, refISO) : null;
+  const daysSinceStart = rawDaysStart !== null ? Math.max(0, rawDaysStart) : 0;
+  const week = Math.max(1, Math.floor(daysSinceStart / 7) + 1);
+
+  const checkDates = (Array.isArray(cult?.checks) ? cult.checks : [])
+    .map(ch => {
+      const raw = typeof ch === "string" ? ch : ch?.d;
+      const ms = parseISODateUTC(raw);
+      return ms !== null ? { iso: String(raw).trim().slice(0, 10), ms } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.ms - b.ms);
+  const lastCheckISO = checkDates.length ? checkDates[checkDates.length - 1].iso : null;
+
+  const anchorISO = lastCheckISO || startISO;
+  const rawDaysCheck = anchorISO ? diffDaysISO(anchorISO, refISO) : null;
+  const daysSinceCheck = rawDaysCheck !== null ? Math.max(0, rawDaysCheck) : null;
+
+  const isRT = phase === PHASE_RT;
+  const isBOD = phase === PHASE_BOD;
+  const isActive = isRT || isBOD;
+
+  let isDue = false;
+  let isOverdue = false;
+  if (isRT && daysSinceCheck !== null) {
+    isDue = daysSinceCheck >= 1;
+    isOverdue = daysSinceCheck >= 2;
+  } else if (isBOD && daysSinceCheck !== null) {
+    isDue = daysSinceCheck >= 7;
+    isOverdue = daysSinceCheck >= 10;
+  }
+
+  const isWeek12Prompt = isActive && week >= 12;
+
+  const subcultureDaysLeft = MAINTENANCE_PHASES.has(phase)
+    ? diffDaysISO(refISO, cult?.nextSubcultureDue)
+    : null;
+  const subcultureDue = subcultureDaysLeft !== null && subcultureDaysLeft <= 14;
+
+  return {
+    phase,
+    week,
+    daysSinceStart,
+    lastCheckISO,
+    daysSinceCheck,
+    isActive,
+    isDue,
+    isOverdue,
+    isWeek12Prompt,
+    subcultureDaysLeft,
+    subcultureDue,
+  };
+}
+
+export function nextCultureCode(cultures = [], parentCode = "") {
+  const list = Array.isArray(cultures) ? cultures : [];
+  const base = String(parentCode || "").trim();
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = base ? new RegExp(`^${escaped}\\s*-\\s*C(\\d+)$`, "i") : /^CULT-(\d+)$/i;
+  let maxN = 0;
+  for (const c of list) {
+    const code = String(c?.code || "").trim();
+    const m = code.match(re);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxN) maxN = n;
+    }
+  }
+  return base ? `${base}-C${maxN + 1}` : `CULT-${maxN + 1}`;
 }

@@ -3,10 +3,16 @@
  * deixa ajustar à mão e mostra uma prévia antes de gravar. */
 import {
   COLL_TYPES,
+  HOST_DNA_STATUS,
+  HOST_SEQ_STATUS,
   LAB_CULTURA,
   LAB_DNA,
   LAB_GENOMA,
   LAB_LOCUS,
+  MORPH_STAGES,
+  MUSEOMICS_STATUS,
+  SURVEY_MODES,
+  TYPE_STATUSES,
 } from "./config.js";
 import {
   clean,
@@ -133,9 +139,16 @@ export const IMPORT_FIELDS = {
     { key: "locality", label: "Localidade", aliases: ["localidade", "local", "locality", "location", "site", "municipio", "county", "countymunicip", "place"] },
     { key: "lat", label: "Latitude", kind: "coord", hemiAliases: ["ns", "hemisferio", "hemisphere"], aliases: ["decimallatitude", "ddlat", "latitude", "lat", "dmslat", "y"] },
     { key: "lon", label: "Longitude", kind: "coord", hemiAliases: ["ew", "we"], aliases: ["decimallongitude", "ddlong", "longitude", "lon", "long", "lng", "dmslong", "x"] },
+    { key: "altitude", label: "Altitude (m)", kind: "num", aliases: ["altitude", "altitude m", "alt", "elevacao", "elevation", "minimumelevationinmeters", "elev", "cota"] },
     { key: "substrate", label: "Substrato", aliases: ["substrato", "substrate", "plant", "planta", "subunit int bryo", "subunit ext bryo", "bryo"] },
+    { key: "surveyMode", label: "Modo de busca", kind: "list", list: SURVEY_MODES, aliases: ["modo de busca", "modo de coleta", "survey mode", "surveymode", "protocolo de busca", "estrato", "microhabitat"] },
+    { key: "emergenceDepthCm", label: "Profundidade solo (cm)", kind: "num", aliases: ["profundidade", "profundidade cm", "profundidade solo", "profundidade solo cm", "profund cm", "depth", "depth cm", "emergence depth", "emergencedepthcm"] },
+    { key: "morphStage", label: "Fase (morfo)", kind: "list", list: MORPH_STAGES, aliases: ["fase morfo", "fase", "morph stage", "morphstage", "estagio morfologico", "estagio", "morfo", "teleomorfo anamorfo", "lifestage"] },
+    { key: "silica", label: "Sílica-gel (backup)", kind: "simopt", aliases: ["silica", "silica gel", "backup silica", "dna silica"] },
+    { key: "ctab", label: "CTAB (backup úmido)", kind: "simopt", aliases: ["ctab", "backup ctab", "backup umido", "dna ctab"] },
     { key: "photos", label: "Pasta de fotos", aliases: ["pasta de fotos", "fotos", "photos", "link", "url", "drive", "pasta", "folder"] },
     { key: "culture", label: "Cultura", kind: "list", list: LAB_CULTURA, aliases: ["cultura", "culture", "isolado", "isolate", "isolamento"] },
+    { key: "cultureCode", label: "Código da cultura", aliases: ["codigo da cultura", "cod cultura", "culture code", "culturecode", "inpa fungos", "codigo inpa fungos", "isolate code", "strain"] },
     { key: "dna", label: "DNA", kind: "list", list: LAB_DNA, aliases: ["dna", "extracao", "extracao de dna", "dna extraction"] },
     { key: "ssu", label: "SSU", kind: "list", list: LAB_LOCUS, aliases: ["ssu", "pcr ssu", "18s", "nssu"] },
     { key: "lsu", label: "LSU", kind: "list", list: LAB_LOCUS, aliases: ["lsu", "pcr lsu", "28s", "nlsu"] },
@@ -143,6 +156,9 @@ export const IMPORT_FIELDS = {
     { key: "rpb1", label: "RPB1", kind: "list", list: LAB_LOCUS, aliases: ["rpb1", "pcr rpb1"] },
     { key: "rpb2", label: "RPB2", kind: "list", list: LAB_LOCUS, aliases: ["rpb2", "pcr rpb2"] },
     { key: "genome", label: "Genoma", kind: "list", list: LAB_GENOMA, aliases: ["genoma", "genome", "illumina", "wgs"] },
+    { key: "hostDna", label: "DNA do hospedeiro", kind: "list", list: HOST_DNA_STATUS, aliases: ["dna hospedeiro", "dna do hospedeiro", "host dna", "hostdna", "extracao hospedeiro", "host dna extraction"] },
+    { key: "hostSeq", label: "Seq. do hospedeiro", kind: "list", list: HOST_SEQ_STATUS, aliases: ["seq hospedeiro", "seq do hospedeiro", "sequenciamento hospedeiro", "sequenciamento do hospedeiro", "host seq", "hostseq", "genoma hospedeiro", "host genome", "host sequencing"] },
+    { key: "hostGenbank", label: "GenBank do hospedeiro", aliases: ["genbank hospedeiro", "genbank do hospedeiro", "host genbank", "hostgenbank", "host accession", "acesso hospedeiro", "coi genbank"] },
     { key: "family", label: "Família", aliases: ["familia", "family"] },
     { key: "author", label: "Autor do nome", aliases: ["autor", "author", "authorship", "scientificnameauthorship", "autoria"] },
     { key: "determiner", label: "Determinador", aliases: ["determinador", "determiner", "identifiedby", "det", "detby"] },
@@ -153,12 +169,15 @@ export const IMPORT_FIELDS = {
     { key: "addColl", label: "Coletores adicionais", aliases: ["coletores adicionais", "addcoll", "add coll", "additional collectors", "outros coletores"] },
     { key: "genbank", label: "GenBank", aliases: ["genbank", "acessos", "accession", "accessions", "associatedsequences", "genbank accession"] },
     { key: "site", label: "Localidade de campo", aliases: ["localidade de campo", "sitio", "site", "area de coleta", "ponto de coleta"] },
-    { key: "gpsAcc", label: "Precisão GPS (m)", aliases: ["precisao gps m", "precisao gps", "precisao", "coordinateuncertaintyinmeters", "accuracy", "gps accuracy", "erro gps"] },
+    { key: "gpsAcc", label: "Precisão GPS (m)", kind: "num", aliases: ["precisao gps m", "precisao gps", "precisao", "coordinateuncertaintyinmeters", "accuracy", "gps accuracy", "erro gps"] },
+    { key: "tripId", label: "Expedição (ID)", aliases: ["expedicao id", "trip id", "tripid", "viagem id"] },
     { key: "notes", label: "Notas", aliases: ["notas", "nota", "notes", "obs", "observacoes", "remarks", "comentarios", "occurrenceremarks"] },
   ],
   ext: [
     { key: "source", label: "Fonte", aliases: ["fonte", "source", "origem", "basisofrecord"] },
     { key: "collection", label: "Coleção", aliases: ["colecao", "collection", "herbario", "herbarium", "institutioncode", "collectioncode", "acronimo"] },
+    { key: "catalogNumber", label: "Número de catálogo / voucher", aliases: ["numero de catalogo", "n catalogo", "catalogo", "catalog number", "catalognumber", "voucher", "barcode", "accession number", "herbarium number", "exsicata"] },
+    { key: "typeStatus", label: "Status de tipo", kind: "list", list: TYPE_STATUSES, aliases: ["status de tipo", "tipo nomenclatural", "type status", "typestatus", "tipo", "holotipo", "paratipo"] },
     { key: "currentId", label: "ID atual", aliases: ["id atual", "id", "identificacao", "determination", "species", "especie", "scientific name", "nome cientifico", "taxon", "fungi"] },
     { key: "host", label: "Hospedeiro", aliases: ["hospedeiro", "host", "insect", "inseto"] },
     { key: "hostGroup", label: "Grupo do hospedeiro", kind: "hostgroup", aliases: ["grupo do hospedeiro", "grupo", "host group", "hosttaxgroup", "ordem", "order", "classe", "class", "hosttype"] },
@@ -169,6 +188,12 @@ export const IMPORT_FIELDS = {
     { key: "collDate", label: "Data de coleta", kind: "datefree", aliases: ["data de coleta", "data", "date", "collection date", "eventdate"] },
     { key: "determiner", label: "Determinador", aliases: ["determinador", "determiner", "identifiedby", "det", "detby"] },
     { key: "detDate", label: "Data de determinação", kind: "datefree", aliases: ["data de determinacao", "det date", "dateidentified", "data det"] },
+    { key: "loanReturnDate", label: "Devolução do empréstimo", kind: "date", aliases: ["devolucao emprestimo", "devolucao do emprestimo", "prazo devolucao", "loan return date", "loanreturndate", "return date", "data devolucao", "vencimento emprestimo"] },
+    { key: "loanReturned", label: "Empréstimo devolvido", kind: "simopt", aliases: ["devolvido", "emprestimo devolvido", "loan returned", "loanreturned", "returned"] },
+    { key: "museomicsStatus", label: "Museômica", kind: "list", list: MUSEOMICS_STATUS, aliases: ["museomica", "museomics", "museomics status", "museomicsstatus", "dna historico", "adna", "dna herbario"] },
+    { key: "genbank", label: "GenBank", aliases: ["genbank", "acessos", "accession", "accessions", "associatedsequences", "genbank accession"] },
+    { key: "photos", label: "Fotos (link Drive)", aliases: ["fotos", "pasta de fotos", "photos", "link", "url", "drive", "associatedmedia"] },
+    { key: "tripId", label: "Expedição (ID)", aliases: ["expedicao id", "trip id", "tripid", "viagem id"] },
     { key: "notes", label: "Notas", aliases: ["notas", "nota", "notes", "obs", "observacoes", "remarks"] },
   ],
 };
@@ -178,21 +203,30 @@ export function autoMap(headers, fields, rows = []) {
   const sample = rows.slice(0, 300);
   const hasData = i => i >= 0 && sample.some(r => !isBlank(r[i]));
   const map = {}, used = new Set();
-  fields.forEach(f => {
-    // a ordem dos apelidos é a ordem de preferência (ex.: DDLat antes de DMSLat),
-    // mas uma coluna vazia perde para outra que realmente tenha dados.
-    const pool = [f.key, f.label, ...(f.aliases || [])].map(normTxt);
+  const pools = fields.map(f => [f.key, f.label, ...(f.aliases || [])].map(normTxt));
+  // 1ª passagem: correspondências exatas primeiro (evita que "host"/"culture"/"genbank"
+  // capturem colunas exatas como "hostDna", "cultureCode" ou "hostGenbank").
+  fields.forEach((f, fi) => {
+    const pool = pools[fi];
     const exatos = [];
     pool.forEach(alias => {
       const i = norm.findIndex((h, k) => !used.has(k) && h === alias);
       if (i >= 0 && !exatos.includes(i)) exatos.push(i);
     });
+    if (!exatos.length) return;
+    const idx = exatos.find(hasData) ?? exatos[0];
+    if (idx !== undefined) { map[f.key] = idx; used.add(idx); }
+  });
+  // 2ª passagem: correspondências aproximadas (prefixo) apenas para campos ainda livres.
+  fields.forEach((f, fi) => {
+    if (map[f.key] !== undefined) return;
+    const pool = pools[fi];
     const aprox = norm.reduce((acc, h, i) => {
-      if (!used.has(i) && h && !exatos.includes(i) && pool.some(a => a.length > 3 && (h.startsWith(a) || a.startsWith(h)))) acc.push(i);
+      if (!used.has(i) && h && pool.some(a => a.length > 3 && (h.startsWith(a) || a.startsWith(h)))) acc.push(i);
       return acc;
     }, []);
-    const cands = [...exatos, ...aprox];
-    const idx = cands.find(hasData) ?? cands[0];
+    if (!aprox.length) return;
+    const idx = aprox.find(hasData) ?? aprox[0];
     if (idx !== undefined) { map[f.key] = idx; used.add(idx); }
   });
   return map;
@@ -236,6 +270,16 @@ function impValue(field, row) {
     case "datefree": { const s = clean(raw); return /^\d{5}(\.\d+)?$/.test(s) ? toISODate(s) : s; }
     case "coord": return toCoord(raw, impHemi[field.key] !== undefined ? row[impHemi[field.key]] : "");
     case "bool": return toYesNo(raw);
+    case "simopt": {
+      const s = clean(raw);
+      return s && toYesNo(s) === "sim" ? "sim" : "";
+    }
+    case "num": {
+      const s = clean(raw);
+      if (!s) return "";
+      const n = parseFloat(s.replace(",", ".").replace(/[^\d.\-]/g, ""));
+      return isNaN(n) ? s : String(Math.round(n * 10) / 10);
+    }
     case "hostgroup": return matchHostGroup(raw);
     case "list": return matchFromList(raw, field.list);
     case "code": {
@@ -248,7 +292,7 @@ function impValue(field, row) {
 }
 
 function impReset(sub) {
-  impSub = sub || "mine";
+  impSub = sub === "ext" ? "ext" : "mine";
   impRows = null;
   impSheets = null;
   impHeaders = [];

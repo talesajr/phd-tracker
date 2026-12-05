@@ -31,12 +31,16 @@ import {
   esc,
   fmtDate,
   hojeLocal,
+  isFungusGenomeReady,
   isSafeHttpUrl,
   normCell,
   normTxt,
   uid,
 } from "../norm.js";
 import {
+  collectionById,
+  dueCultures,
+  dueHerbariumLoans,
   effectiveSiteStage,
   expensesForTrip,
   getUsdBrl,
@@ -396,6 +400,8 @@ export function siteSamplingStats(siteId) {
   let genomes = 0;
   let surface = 0;
   let subterranean = 0;
+  let emergent = 0;
+  let surveyUnset = 0;
   hemi.forEach(c => {
     const g = String(c.hostGroup || "");
     if (/auchenorrhyncha/i.test(g)) suborders.Auchenorrhyncha++;
@@ -404,11 +410,16 @@ export function siteSamplingStats(siteId) {
     else suborders["Indet./Outro"]++;
     if (c.culture === "isolada") culturesIsolated++;
     else if (c.culture === "em andamento") culturesActive++;
-    if (String(c.genbank || "").trim()) genbank++;
-    if (c.genome === "montado" || c.genome === "sequenciado") genomes++;
+    if (String(c.genbank || "").trim() || String(c.hostGenbank || "").trim()) genbank++;
+    if (isFungusGenomeReady(c)) genomes++;
+  });
+  const surveyPool = hemi.length ? hemi : all;
+  surveyPool.forEach(c => {
     const sm = normTxt(c.surveyMode || "");
     if (sm.includes("subterr") || sm.includes("solo") || Number(c.emergenceDepthCm) > 0) subterranean++;
+    else if (sm.includes("emerg") || sm.includes("teneral")) emergent++;
     else if (sm.includes("superf")) surface++;
+    else surveyUnset++;
   });
   return {
     totalAll: all.length,
@@ -420,6 +431,8 @@ export function siteSamplingStats(siteId) {
     genomes,
     surface,
     subterranean,
+    emergent,
+    surveyUnset,
   };
 }
 
@@ -1187,7 +1200,7 @@ function renderSiteDossierContent(site, year) {
         <div class="planner-stat"><div class="k">GenBank / Genomas</div><div class="v">${stats.genbank} / ${stats.genomes}</div><div class="s">acessos GenBank · genomas</div></div>
       </div>
       <div class="tag-row"><span class="coords">Subordens (Hemiptera):</span>${subParts}</div>
-      ${(stats.surface || stats.subterranean) ? `<div class="coords" style="white-space:normal">Estratégia de busca registrada: ${stats.surface} superfície · ${stats.subterranean} subterrânea (ninfas Cicadidae).</div>` : ""}
+      ${stats.totalAll > 0 ? `<div class="tag-row"><span class="coords">Estratégia de busca:</span><span class="tag-chip">Superfície: <b>${stats.surface}</b></span><span class="tag-chip ${stats.subterranean === 0 ? "gap" : ""}">${stats.subterranean === 0 ? "⚠ 0 subterrânea (Cicadidae)" : `Solo/subterrâneo: <b>${stats.subterranean}</b>`}</span>${stats.emergent ? `<span class="tag-chip">Emergente/teneral: <b>${stats.emergent}</b></span>` : ""}${stats.surveyUnset ? `<span class="tag-chip">Sem modo: <b>${stats.surveyUnset}</b></span>` : ""}</div>` : ""}
       ${tripsHtml}
     </section>
   `;
@@ -2139,8 +2152,8 @@ export function exportExpensesCSV(expenses = state.expenses, filenamePrefix = "p
 /* ================= 8. getActionQueue() ================= */
 
 /**
- * Inspeciona state.permits, state.trips, state.sites e state.grants e retorna fila ordenada
- * de pendências acionáveis para o Painel ("Fila da semana") e KPI de Campo & Viagens.
+ * Inspeciona state.permits, state.trips, state.sites, state.grants, state.cultures e state.samples
+ * e retorna fila ordenada de pendências acionáveis para o Painel ("Fila da semana") e KPI de Campo & Viagens.
  *
  * @returns {Array<{ severity: "err"|"warn"|"info", title: string, detail: string, dueISO: string, action: { view: string, subview?: string, id?: string, kind?: string } }>}
  */
@@ -2242,6 +2255,81 @@ export function getActionQueue(todayISO = hojeLocal()) {
       dueISO: g.deadline,
       action: { view: "fund", id: g.id, kind: "grant" },
     });
+  });
+
+  // 5. Checagens BOD 25 °C / RT, decisão da Semana 12+ e repiques de manutenção (Obj. 2)
+  dueCultures(todayISO).forEach(c => {
+    const info = c.info;
+    if (!info) return;
+    const parent = c.collectionId ? collectionById(c.collectionId) : null;
+    const code = c.code || parent?.code || "sem código";
+
+    if (info.isActive && info.isOverdue) {
+      alerts.push({
+        severity: "err",
+        title: `Checagem BOD atrasada: ${code}`,
+        detail: [parent?.code, `Sem ${info.week}/12`, `${info.daysSinceCheck}d sem checar`].filter(Boolean).join(" · "),
+        dueISO: todayISO,
+        action: { view: "coll", subview: "cult", kind: "culture-check", id: c.id },
+      });
+    } else if (info.isActive && info.isDue && !info.isWeek12Prompt) {
+      alerts.push({
+        severity: "warn",
+        title: `Checar cultura hoje: ${code}`,
+        detail: `Sem ${info.week}/12 · ${c.media || "PDA"}`,
+        dueISO: todayISO,
+        action: { view: "coll", subview: "cult", kind: "culture-check", id: c.id },
+      });
+    }
+
+    if (info.isWeek12Prompt) {
+      alerts.push({
+        severity: "warn",
+        title: `Semana ${info.week}/12 na BOD: ${code}`,
+        detail: "Decidir: arquivar ou tentar meio alternativo (SDEYA/TrePY/Grace's)",
+        dueISO: todayISO,
+        action: { view: "coll", subview: "cult", kind: "culture", id: c.id },
+      });
+    }
+
+    if (info.subcultureDue) {
+      const dLeft = info.subcultureDaysLeft;
+      alerts.push({
+        severity: dLeft < 0 ? "warn" : "info",
+        title: `Repique de manutenção: ${code}`,
+        detail: dLeft < 0
+          ? `Atrasado há ${Math.abs(dLeft)}d (${fmtDate(c.nextSubcultureDue)})`
+          : dLeft === 0
+            ? "Vence hoje"
+            : `Vence em ${dLeft}d`,
+        dueISO: c.nextSubcultureDue || todayISO,
+        action: { view: "coll", subview: "cult", kind: "culture", id: c.id },
+      });
+    }
+  });
+
+  // 6. Prazos de devolução de empréstimos de herbário (<= 30d ou vencidos)
+  dueHerbariumLoans(30, todayISO).forEach(s => {
+    const label = s.collection || s.code || s.catalogNumber || "Amostra";
+    if (s.daysLeft < 0) {
+      alerts.push({
+        severity: "err",
+        title: `Empréstimo de herbário vencido: ${label}`,
+        detail: [s.currentId, `venceu em ${fmtDate(s.loanReturnDate)}`].filter(Boolean).join(" · "),
+        dueISO: s.loanReturnDate,
+        action: { view: "coll", subview: "ext", kind: "sample", id: s.id },
+      });
+    } else {
+      alerts.push({
+        severity: "warn",
+        title: s.daysLeft === 0
+          ? `Devolução de empréstimo hoje: ${label}`
+          : `Devolução de empréstimo em ${s.daysLeft}d: ${label}`,
+        detail: [s.currentId, `prazo ${fmtDate(s.loanReturnDate)}`].filter(Boolean).join(" · "),
+        dueISO: s.loanReturnDate,
+        action: { view: "coll", subview: "ext", kind: "sample", id: s.id },
+      });
+    }
   });
 
   const sevRank = { err: 0, warn: 1, info: 2 };

@@ -15,10 +15,16 @@ import {
 } from "./config.js";
 import {
   coordPar,
+  cultureIncubationInfo,
+  diffDaysISO,
   distKm,
   ehHemiptera,
   hojeLocal,
+  isCophylogenyReady,
+  isFungusGenomeReady,
+  isHostGenomeReady,
   normTxt,
+  parseISODateUTC,
   uid,
 } from "./norm.js";
 
@@ -560,4 +566,136 @@ export function effectiveSiteStage(siteOrId, { hemiOnly = false } = {}) {
   if (hasPendingPermit) return "licenca_pedida";
   if (site.plan === "planejada") return "licenca_pedida";
   return "mapeando";
+}
+
+/* ================= helpers relacionais de culturas, cofilogenia e empréstimos (Fase 2) ================= */
+
+export function collectionById(collId) {
+  if (!collId) return null;
+  return (state.collections || []).find(c => c && c.id === collId) || null;
+}
+
+export function culturesForCollection(collOrId) {
+  const collId = typeof collOrId === "string" ? collOrId : collOrId?.id;
+  if (!collId) return [];
+  return (state.cultures || []).filter(c => c && c.collectionId === collId);
+}
+
+export function cophylogenyStats(onlyHemiptera = true) {
+  const C = onlyHemiptera
+    ? (state.collections || []).filter(c => c && ehHemiptera(c))
+    : (state.collections || []).filter(Boolean);
+
+  const scopedCultures = (state.cultures || []).filter(cu => {
+    if (!cu) return false;
+    if (!onlyHemiptera) return true;
+    if (cu.collectionId) {
+      const parent = collectionById(cu.collectionId);
+      if (parent) return ehHemiptera(parent);
+    }
+    if (cu.hostGroup) return ehHemiptera(cu);
+    return !cu.collectionId;
+  });
+
+  const fungusDna = C.filter(c => c.dna === "extraído").length;
+  const fungusGenome = C.filter(isFungusGenomeReady).length;
+  const hostDna = C.filter(c => c.hostDna === "extraído").length;
+  const hostGenome = C.filter(isHostGenomeReady).length;
+  const pairedReady = C.filter(isCophylogenyReady).length;
+
+  const validatedCultures = scopedCultures.filter(
+    cu => cu.matchesSource === "confirmado" || cu.validation === "confirmado",
+  ).length;
+
+  const inpaCodes = new Set();
+  const collWithDepositedCult = new Set();
+  let inpaFungos = 0;
+  scopedCultures.forEach(cu => {
+    const code = String(cu.inpaFungosCode || "").trim();
+    if (code || cu.phase === "Depositada") {
+      if (code) {
+        const norm = normTxt(code);
+        if (inpaCodes.has(norm)) return;
+        inpaCodes.add(norm);
+      }
+      inpaFungos++;
+      if (cu.collectionId) collWithDepositedCult.add(cu.collectionId);
+    }
+  });
+  C.forEach(c => {
+    const code = String(c.cultureCode || "").trim();
+    if (!code) return;
+    const norm = normTxt(code);
+    if (inpaCodes.has(norm)) return;
+    if (collWithDepositedCult.has(c.id)) return;
+    inpaCodes.add(norm);
+    inpaFungos++;
+  });
+
+  const publicSeqs = C.filter(
+    c => Boolean(String(c.genbank || "").trim())
+      || Boolean(String(c.hostGenbank || "").trim())
+      || String(c.genome || "").trim() === "GenBank",
+  ).length;
+
+  const depositedVouchers = C.filter(c => Boolean(String(c.voucher || "").trim())).length;
+
+  return {
+    total: C.length,
+    fungusDna,
+    fungusGenome,
+    hostDna,
+    hostGenome,
+    pairedReady,
+    validatedCultures,
+    inpaFungos,
+    publicSeqs,
+    depositedVouchers,
+  };
+}
+
+export function dueCultures(todayISO = hojeLocal()) {
+  const out = [];
+  (state.cultures || []).forEach(c => {
+    if (!c) return;
+    const info = cultureIncubationInfo(c, todayISO);
+    const needsAction = (info.isActive && (info.isDue || info.isOverdue || info.isWeek12Prompt))
+      || (info.subcultureDaysLeft !== null && info.subcultureDaysLeft <= 14);
+    if (needsAction) {
+      out.push({ ...c, info });
+    }
+  });
+  const urgency = item => {
+    const i = item.info;
+    if (i.isOverdue) return 0;
+    if (i.subcultureDaysLeft !== null && i.subcultureDaysLeft < 0) return 1;
+    if (i.isWeek12Prompt) return 2;
+    if (i.isDue) return 3;
+    return 4;
+  };
+  out.sort((a, b) => {
+    const ua = urgency(a);
+    const ub = urgency(b);
+    if (ua !== ub) return ua - ub;
+    if (ua === 1 || ua === 4) {
+      return (a.info.subcultureDaysLeft ?? 9999) - (b.info.subcultureDaysLeft ?? 9999);
+    }
+    return (b.info.daysSinceCheck ?? -1) - (a.info.daysSinceCheck ?? -1);
+  });
+  return out;
+}
+
+export function dueHerbariumLoans(withinDays = 30, todayISO = hojeLocal()) {
+  const refISO = parseISODateUTC(todayISO) !== null ? String(todayISO).trim().slice(0, 10) : hojeLocal();
+  const limit = Number.isFinite(Number(withinDays)) ? Number(withinDays) : 30;
+  const out = [];
+  (state.samples || []).forEach(s => {
+    if (!s) return;
+    if (s.loanReturned === true || s.loanReturned === "sim") return;
+    const daysLeft = diffDaysISO(refISO, s.loanReturnDate);
+    if (daysLeft === null || daysLeft > limit) return;
+    out.push({ ...s, daysLeft, isOverdue: daysLeft < 0 });
+  });
+  out.sort((a, b) => a.daysLeft - b.daysLeft);
+  return out;
 }

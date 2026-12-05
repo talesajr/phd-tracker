@@ -163,12 +163,40 @@ export function renderAll() {
   renderDirty();
 }
 
+const FAB_VIEWS = new Set(["dash", "coll", "mapa"]);
+let fabBoundEl = null;
+
+function bindQuickCaptureFab() {
+  if (typeof document === "undefined") return;
+  const fab = $("#fab-nova-coleta");
+  if (!fab || fabBoundEl === fab || typeof fab.addEventListener !== "function") return;
+  fabBoundEl = fab;
+  fab.addEventListener("click", () => {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("phd:quick-capture", { detail: { fromView: currentView } }));
+    }
+  });
+}
+
+function syncQuickCaptureFab(view) {
+  if (typeof document === "undefined") return;
+  const fab = $("#fab-nova-coleta");
+  if (!fab) return;
+  const show = FAB_VIEWS.has(view);
+  fab.hidden = !show;
+  if (typeof fab.setAttribute === "function") {
+    fab.setAttribute("aria-hidden", show ? "false" : "true");
+  }
+}
+
 export function switchView(view, { updateHash = true } = {}) {
   if (!VIEWS.has(view)) view = "dash";
   currentView = view;
   if (typeof document !== "undefined") {
     document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
     document.querySelectorAll("section.view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+    bindQuickCaptureFab();
+    syncQuickCaptureFab(view);
   }
   if (updateHash && typeof location !== "undefined" && location.hash !== "#" + view) {
     try { history.pushState(null, "", "#" + view); } catch { location.hash = view; }
@@ -192,6 +220,8 @@ let routerInited = false;
 export function initRouter() {
   if (routerInited || typeof document === "undefined") return;
   routerInited = true;
+  bindQuickCaptureFab();
+  syncQuickCaptureFab(currentView);
   $("#tabs")?.addEventListener("click", e => {
     const btn = e.target.closest("button");
     if (!btn) return;
@@ -212,9 +242,38 @@ onSave(({ views }) => {
 
 /* ================= GPS para formulários (coletas e localidades) ================= */
 /* Sob o dossel a primeira leitura do GPS é a pior: escuta por até 30 s, fica com a
- * melhor (menor erro) e para sozinho ao chegar em ±10 m. Mostra o progresso ao vivo. */
+ * melhor (menor erro) e para sozinho ao chegar em ±10 m. Mantém Wake Lock ativo
+ * durante a captura e permite fixar manualmente a leitura atual a qualquer momento. */
 let gpsWatch = null;
 let gpsTimer = null;
+let gpsWakeLock = null;
+let gpsStopCleanup = null;
+let gpsSessionId = 0;
+
+function releaseWakeLock() {
+  const lock = gpsWakeLock;
+  gpsWakeLock = null;
+  if (lock && typeof lock.release === "function") {
+    try { Promise.resolve(lock.release()).catch(() => {}); } catch {}
+  }
+}
+
+function acquireWakeLock(sessionId) {
+  if (typeof navigator === "undefined" || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+  try {
+    Promise.resolve(navigator.wakeLock.request("screen"))
+      .then(sentinel => {
+        if (sessionId !== gpsSessionId || gpsWatch === null) {
+          if (sentinel && typeof sentinel.release === "function") {
+            Promise.resolve(sentinel.release()).catch(() => {});
+          }
+          return;
+        }
+        gpsWakeLock = sentinel;
+      })
+      .catch(() => {});
+  } catch {}
+}
 
 export function pararGPS() {
   if (gpsWatch !== null && typeof navigator !== "undefined" && navigator.geolocation) {
@@ -223,37 +282,133 @@ export function pararGPS() {
   clearTimeout(gpsTimer);
   gpsWatch = null;
   gpsTimer = null;
+  releaseWakeLock();
+  const cleanup = gpsStopCleanup;
+  gpsStopCleanup = null;
+  if (typeof cleanup === "function") {
+    try { cleanup(); } catch {}
+  }
 }
 
-export function capturarGPS() {
-  const status = $('#modal-fields [data-status="gps"]');
-  const msg = t => { if (status) status.textContent = t; };
+export function capturarGPS(statusEl, onFix, opts = {}) {
+  const isLegacyModal = statusEl === undefined && onFix === undefined;
+  const targetStatus = isLegacyModal
+    ? $('#modal-fields [data-status="gps"]')
+    : (typeof statusEl === "string" ? $(statusEl) : statusEl);
+  const options = opts && typeof opts === "object" ? opts : {};
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 30000;
+  const targetAcc = Number.isFinite(options.targetAcc) && options.targetAcc > 0 ? options.targetAcc : 10;
+
+  const msg = t => { if (targetStatus) targetStatus.textContent = t; };
   if (typeof navigator === "undefined" || !navigator.geolocation) {
     msg("GPS indisponível neste navegador.");
-    return;
+    return { stop: () => {} };
   }
+
   pararGPS();
+  const sessionId = ++gpsSessionId;
   let melhor = Infinity;
+  let lastFix = null;
+
+  const fixHandler = typeof onFix === "function"
+    ? onFix
+    : fix => {
+        const f = n => $(`#modal-fields [name=${n}]`);
+        if (!f("lat")) return false; // janela fechada
+        f("lat").value = fix.lat.toFixed(6);
+        f("lon").value = fix.lon.toFixed(6);
+        if (f("gpsAcc")) f("gpsAcc").value = String(fix.acc);
+        if (fix.alt != null && f("alt")) f("alt").value = String(fix.alt);
+        return true;
+      };
+
+  const stop = (manual = true) => {
+    if (sessionId !== gpsSessionId) return;
+    const wasActive = gpsWatch !== null || gpsTimer !== null;
+    pararGPS();
+    if (manual && wasActive) {
+      const altTxt = lastFix && lastFix.alt != null ? ` · ${lastFix.alt} m alt.` : "";
+      msg(lastFix ? `±${lastFix.acc} m${altTxt} (fixado)` : "busca de GPS interrompida");
+      if (typeof options.onStop === "function") {
+        try { options.onStop(lastFix); } catch {}
+      }
+    }
+  };
+
+  // Botão "Parar / usar atual" (externo via opts.stopBtn ou inline ao lado de statusEl)
+  const extBtn = options.stopBtn
+    ? (typeof options.stopBtn === "string" ? $(options.stopBtn) : options.stopBtn)
+    : null;
+  if (extBtn && typeof extBtn.addEventListener === "function") {
+    const onStopClick = () => stop(true);
+    extBtn.hidden = false;
+    if ("disabled" in extBtn) extBtn.disabled = false;
+    extBtn.addEventListener("click", onStopClick);
+    gpsStopCleanup = () => {
+      extBtn.removeEventListener("click", onStopClick);
+      extBtn.hidden = true;
+    };
+  } else if (
+    options.showStop !== false
+    && targetStatus
+    && targetStatus.parentNode
+    && typeof document !== "undefined"
+    && typeof document.createElement === "function"
+  ) {
+    targetStatus.parentNode.querySelector?.("[data-gps-stop]")?.remove?.();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn ghost sm gps-stop-btn";
+    if (btn.dataset) btn.dataset.gpsStop = "1";
+    btn.textContent = "Parar / usar atual";
+    if (btn.style) btn.style.marginLeft = "6px";
+    if (typeof btn.addEventListener === "function") {
+      btn.addEventListener("click", () => stop(true));
+    }
+    if (typeof targetStatus.insertAdjacentElement === "function") {
+      targetStatus.insertAdjacentElement("afterend", btn);
+    } else if (typeof targetStatus.parentNode.insertBefore === "function") {
+      targetStatus.parentNode.insertBefore(btn, targetStatus.nextSibling || null);
+    }
+    gpsStopCleanup = () => { btn.remove?.(); };
+  }
+
   msg("buscando sinal…");
   gpsWatch = navigator.geolocation.watchPosition(pos => {
-    const acc = pos.coords.accuracy;
-    if (acc >= melhor) return;
-    melhor = acc;
-    const f = n => $(`#modal-fields [name=${n}]`);
-    if (!f("lat")) { pararGPS(); return; } // janela fechada
-    f("lat").value = pos.coords.latitude.toFixed(6);
-    f("lon").value = pos.coords.longitude.toFixed(6);
-    if (f("gpsAcc")) f("gpsAcc").value = String(Math.round(acc));
-    msg(acc <= 10 ? `±${Math.round(acc)} m ✓` : `±${Math.round(acc)} m — refinando…`);
-    if (acc <= 10) pararGPS();
+    if (sessionId !== gpsSessionId) return;
+    const rawAcc = pos.coords.accuracy;
+    if (rawAcc >= melhor) return;
+    melhor = rawAcc;
+    const rawAlt = pos.coords.altitude;
+    const fix = {
+      lat: Number(pos.coords.latitude.toFixed(6)),
+      lon: Number(pos.coords.longitude.toFixed(6)),
+      acc: Math.round(rawAcc),
+      alt: rawAlt != null && Number.isFinite(rawAlt) ? Math.round(rawAlt) : null,
+    };
+    lastFix = fix;
+    const keepGoing = fixHandler(fix);
+    if (keepGoing === false) { pararGPS(); return; }
+    const altTxt = fix.alt != null ? ` · ${fix.alt} m alt.` : "";
+    msg(rawAcc <= targetAcc ? `±${fix.acc} m${altTxt} ✓` : `±${fix.acc} m${altTxt} — refinando…`);
+    if (rawAcc <= targetAcc) pararGPS();
   }, err => {
+    if (sessionId !== gpsSessionId) return;
     msg(err.code === 1 ? "permissão de localização negada" : "sem sinal de GPS — tente de novo em área mais aberta");
     pararGPS();
-  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs });
+
+  acquireWakeLock(sessionId);
+
   gpsTimer = setTimeout(() => {
+    if (sessionId !== gpsSessionId) return;
     pararGPS();
-    msg(melhor < Infinity ? `±${Math.round(melhor)} m (melhor leitura em 30 s)` : "sem sinal de GPS em 30 s");
-  }, 30000);
+    const secs = Math.round(timeoutMs / 1000);
+    const altTxt = lastFix && lastFix.alt != null ? ` · ${lastFix.alt} m alt.` : "";
+    msg(lastFix ? `±${lastFix.acc} m${altTxt} (melhor leitura em ${secs} s)` : `sem sinal de GPS em ${secs} s`);
+  }, timeoutMs);
+
+  return { stop: () => stop(true) };
 }
 
 /* ================= modal genérico ================= */

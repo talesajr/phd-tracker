@@ -46,6 +46,10 @@
   <section class="view active" id="view-dash">
     <div class="grid cols-4" id="dash-tiles"></div>
     <div class="card" id="dash-fila-card" style="margin-top:14px; margin-bottom:14px;"><div class="card-head"><h3>Fila da semana</h3><span class="hint" id="dash-fila-sub"></span></div><div id="dash-fila"></div></div>
+    <div class="card" id="dash-deliverables-card" style="margin-bottom:14px;">
+      <div class="card-head"><h3>Entregáveis do Doutorado</h3><span class="hint">Metas além das publicações (Obj. 1–5)</span></div>
+      <div class="deliv-strip" id="dash-deliverables"></div>
+    </div>
     <div class="grid cols-2" style="margin-top:14px; align-items:start;">
       <div class="card">
         <h3 class="blk">Atividades do trimestre atual</h3>
@@ -110,11 +114,14 @@
       <button class="btn ghost sm" id="btn-etq" title="Etiquetas de herbário (12 × 7 cm) em PDF A4 das coletas visíveis ou selecionadas">Etiquetas</button>
       <button class="btn ghost sm" id="btn-csv-coll" title="Exportar CSV das coletas visíveis ou selecionadas">Exportar CSV</button>
       <button class="btn ghost sm" id="btn-dwc" title="CSV no padrão Darwin Core (GBIF, speciesLink) das coletas visíveis ou selecionadas">Darwin Core</button>
+      <button class="btn ghost sm" id="btn-primers" title="Cola de primers do projeto (SSU, LSU, TEF1-α, RPB1, RPB2)">Primers</button>
       <button class="btn primary sm" id="btn-add-coll">+ Nova coleta</button>
+      <button class="btn primary sm" id="btn-add-cult" hidden>+ Nova cultura</button>
     </div>
     <div class="collbar">
       <div class="seg" id="coll-seg">
         <button data-sub="mine" class="active">Minhas coletas</button>
+        <button data-sub="cult">Culturas (BOD)</button>
         <button data-sub="ext">Amostras em coleções</button>
       </div>
       <div class="seg" id="coll-view">
@@ -132,6 +139,7 @@
       <div id="coll-empty" class="empty" style="display:none;"></div>
       <div class="count-note" id="coll-count"></div>
     </div>
+    <div id="coll-cultures" hidden></div>
   </section>
 
   <!-- ============ FINANCIAMENTOS ============ -->
@@ -242,6 +250,8 @@
       <div class="card" id="quando-matrix-card"></div>
     </div>
   </section>
+
+  <button type="button" class="fab-capture" id="fab-nova-coleta" aria-label="Nova coleta rápida" title="Nova coleta rápida (campo)">+ Coleta</button>
 </main>
 
 <div id="login-screen" style="display:none;">

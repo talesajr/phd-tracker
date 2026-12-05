@@ -19,8 +19,24 @@ import {
   numeroColeta,
   segItalico,
 } from "./norm.js";
-import { lsGet, lsSet } from "./state.js";
+import { culturesForCollection, lsGet, lsSet } from "./state.js";
 import { $, toast } from "./ui.js";
+
+function resolvedCultureCode(r) {
+  const direct = String(r?.cultureCode || "").trim();
+  const linked = r?.id ? culturesForCollection(r.id) : [];
+  const isValidated = cu =>
+    cu.validationStatus === "confirmado"
+    || cu.matchesSource === "confirmado"
+    || cu.validation === "confirmado";
+  const valWithInpa = linked.find(cu => isValidated(cu) && String(cu.inpaFungosCode || "").trim());
+  if (valWithInpa) return String(valWithInpa.inpaFungosCode).trim();
+  if (direct) return direct;
+  const anyInpa = linked.find(cu => String(cu.inpaFungosCode || "").trim());
+  if (anyInpa) return String(anyInpa.inpaFungosCode).trim();
+  const valWithCode = linked.find(cu => isValidated(cu) && String(cu.code || "").trim());
+  return valWithCode ? String(valWithCode.code).trim() : "";
+}
 
 /* ================= CSV ================= */
 
@@ -41,14 +57,45 @@ export function exportarCSV({ regs, mine }) {
   if (mine) {
     csvDownload(
       `coletas-${today}.csv`,
-      ["Data", "Coleta", "Tipo da coleção", "Voucher de herbário", "Barcode de herbário", "Fotografado", "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Localidade de campo", "Latitude", "Longitude", "Precisão GPS (m)", "Substrato", "Pasta de fotos", "Notas", "Cultura", "DNA", "SSU", "LSU", "TEF1", "RPB1", "RPB2", "Genoma", "GenBank", "Família", "Autor do nome", "Determinador", "Data de determinação", "País", "Estado", "Município", "Coletores adicionais"],
-      regs.map(c => [c.date, c.code, c.colltype, c.voucher, c.barcode, c.photographed === "sim" ? "sim" : "não", c.currentId, c.host, c.hostGroup, c.locality, c.site, c.lat, c.lon, c.gpsAcc, c.substrate, c.photos, c.notes, c.culture, c.dna, c.ssu, c.lsu, c.tef1, c.rpb1, c.rpb2, c.genome, c.genbank, c.family, c.author, c.determiner, c.detDate, c.country, c.stateProv, c.municipality, c.addColl])
+      [
+        "Data", "Coleta", "Tipo da coleção", "Voucher de herbário", "Barcode de herbário", "Fotografado",
+        "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Localidade de campo",
+        "Latitude", "Longitude", "Precisão GPS (m)", "Altitude (m)", "Substrato",
+        "Modo de busca", "Profundidade solo (cm)", "Fase (morfo)", "Sílica", "CTAB",
+        "Pasta de fotos", "Notas", "Cultura", "Código da cultura", "DNA",
+        "SSU", "LSU", "TEF1", "RPB1", "RPB2", "Genoma", "GenBank",
+        "DNA hospedeiro", "Seq. hospedeiro", "GenBank hospedeiro",
+        "Família", "Autor do nome", "Determinador", "Data de determinação",
+        "País", "Estado", "Município", "Coletores adicionais", "Expedição (ID)",
+      ],
+      regs.map(c => [
+        c.date, c.code, c.colltype, c.voucher, c.barcode, c.photographed === "sim" ? "sim" : "não",
+        c.currentId, c.host, c.hostGroup, c.locality, c.site,
+        c.lat, c.lon, c.gpsAcc, c.altitude, c.substrate,
+        c.surveyMode, c.emergenceDepthCm, c.morphStage, c.silica === "sim" ? "sim" : "", c.ctab === "sim" ? "sim" : "",
+        c.photos, c.notes, c.culture, c.cultureCode || resolvedCultureCode(c), c.dna,
+        c.ssu, c.lsu, c.tef1, c.rpb1, c.rpb2, c.genome, c.genbank,
+        c.hostDna, c.hostSeq, c.hostGenbank,
+        c.family, c.author, c.determiner, c.detDate,
+        c.country, c.stateProv, c.municipality, c.addColl, c.tripId,
+      ])
     );
   } else {
     csvDownload(
       `amostras-colecoes-${today}.csv`,
-      ["Fonte", "Coleção", "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Latitude", "Longitude", "Coletor", "Data de coleta", "Determinador", "Data de determinação", "Notas"],
-      regs.map(s => [s.source, s.collection, s.currentId, s.host, s.hostGroup, s.locality, s.lat, s.lon, s.collector, s.collDate, s.determiner, s.detDate, s.notes])
+      [
+        "Fonte", "Coleção", "Número de catálogo", "Status de tipo",
+        "ID atual", "Hospedeiro", "Grupo do hospedeiro", "Localidade", "Latitude", "Longitude",
+        "Coletor", "Data de coleta", "Determinador", "Data de determinação",
+        "Devolução empréstimo", "Devolvido", "Museômica", "GenBank", "Fotos", "Expedição (ID)", "Notas",
+      ],
+      regs.map(s => [
+        s.source, s.collection, s.catalogNumber, s.typeStatus,
+        s.currentId, s.host, s.hostGroup, s.locality, s.lat, s.lon,
+        s.collector, s.collDate, s.determiner, s.detDate,
+        s.loanReturnDate, (s.loanReturned === "sim" || s.loanReturned === true) ? "sim" : "",
+        s.museomicsStatus, s.genbank, s.photos, s.tripId, s.notes,
+      ])
     );
   }
   toast(`CSV: ${regs.length} ${regs.length === 1 ? "registro exportado" : "registros exportados"}.`);
@@ -63,7 +110,27 @@ export const MAT_PADRAO = {
   hospedeiro: "sim",
   substrato: "sim",
   coords: "sim",
+  tipo: "nao",
+  cultura: "nao",
+  genbank: "nao",
 };
+
+const TYPE_EN = {
+  holotipo: "HOLOTYPE",
+  isotipo: "ISOTYPE",
+  paratipo: "PARATYPE",
+  epitipo: "EPITYPE",
+  lectotipo: "LECTOTYPE",
+  neotipo: "NEOTYPE",
+};
+
+function formatTypeTag(typeStatus) {
+  const raw = String(typeStatus || "").trim();
+  if (!raw) return "";
+  const norm = normTxt(raw);
+  if (norm === "material adicional") return "";
+  return TYPE_EN[norm] || raw.toUpperCase();
+}
 
 export const matConfig = () => {
   try { return { ...MAT_PADRAO, ...JSON.parse(lsGet(PREF_MAT_CONFIG) || "{}") }; }
@@ -106,6 +173,7 @@ export function matRegistro(r, cfg, mine) {
   if (mine && cfg.substrato === "sim" && r.substrate) {
     add(`attached to ${r.substrate}`, `attached to ${italico(r.substrate)}`);
   }
+  const typeTag = cfg.tipo === "sim" ? formatTypeTag(r.typeStatus) : "";
   if (mine) {
     add(dataPeriodico(r.date));
     const num = [cfg.coletor.trim(), r.code].filter(Boolean).join(" ");
@@ -113,11 +181,28 @@ export function matRegistro(r, cfg, mine) {
     const herb = voucher
       ? (/^[A-Z]{2,}/.test(voucher) ? voucher : `${cfg.herbario.trim()} ${voucher}`.trim())
       : "";
-    add(num + (herb ? ` (${herb})` : ""));
+    const paren = [herb, typeTag].filter(Boolean).join(", ");
+    add(num + (paren ? ` (${paren})` : ""));
+    if (cfg.cultura === "sim") {
+      const cult = resolvedCultureCode(r);
+      if (cult) add(`${typeTag === "HOLOTYPE" ? "ex-type culture" : "culture"} ${cult}`);
+    }
   } else {
     add(dataPeriodico(r.collDate));
     add(r.collector ? `leg. ${r.collector}` : "");
-    add(r.collection ? `(${r.collection})` : "");
+    const col = String(r.collection || "").trim();
+    const cat = String(r.catalogNumber || "").trim();
+    const herb = cat
+      ? (/^[A-Z]{2,}/.test(cat) || (col && normTxt(cat).startsWith(normTxt(col))) ? cat : [col, cat].filter(Boolean).join(" "))
+      : col;
+    const paren = [herb, typeTag].filter(Boolean).join(", ");
+    add(paren ? `(${paren})` : "");
+  }
+  if (cfg.genbank === "sim") {
+    const gb = String(r.genbank || "").trim();
+    const hgb = mine ? String(r.hostGenbank || "").trim() : "";
+    const gbStr = [gb, hgb ? `host: ${hgb}` : ""].filter(Boolean).join("; ");
+    if (gbStr) add(`GenBank: ${gbStr}`);
   }
   // "(INPA 123)" e "(IAN)" colam na parte anterior, sem vírgula
   const juntar = arr => arr.reduce((s, p) => (s ? (p.startsWith("(") ? s + " " + p : s + ", " + p) : p), "");
@@ -145,17 +230,35 @@ export function matGerar(regs, cfg, mine) {
   return { texto: texto.join("\n\n"), html: html.join("\n"), especies: especies.length };
 }
 
+function ensureMatExtraControls(form) {
+  if (!form || typeof document === "undefined") return;
+  const extras = [
+    { name: "tipo", label: "Status de tipo (Holótipo/Parátipo)", onlyMine: false },
+    { name: "cultura", label: "Cultura (ex-type / INPA-Fungos)", onlyMine: true },
+    { name: "genbank", label: "GenBank (acessos)", onlyMine: false },
+  ];
+  extras.forEach(({ name, label, onlyMine }) => {
+    if (form.elements[name]) return;
+    const div = document.createElement("div");
+    div.className = onlyMine ? "field so-coletas" : "field";
+    div.innerHTML = `<label>${esc(label)}</label><select name="${name}"><option value="nao">Omitir</option><option value="sim">Incluir</option></select>`;
+    form.appendChild(div);
+  });
+}
+
 export function abrirMaterial({ regs, mine, rotulo = "" }) {
   if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
   const cfg = matConfig();
   const dlg = $("#mat-modal");
   $("#mat-titulo").textContent = `Material examinado — ${regs.length} ${regs.length === 1 ? "registro" : "registros"}${rotulo}`;
   const f = $("#mat-form");
-  ["prefixo", "coletor", "herbario", "hospedeiro", "substrato", "coords"].forEach(k => { if (f.elements[k]) f.elements[k].value = cfg[k]; });
+  ensureMatExtraControls(f);
+  const keys = Object.keys(MAT_PADRAO);
+  keys.forEach(k => { if (f.elements[k]) f.elements[k].value = cfg[k]; });
   f.querySelectorAll(".so-coletas").forEach(el => { el.hidden = !mine; });
   const atualizar = () => {
     const c = { ...cfg };
-    ["prefixo", "coletor", "herbario", "hospedeiro", "substrato", "coords"].forEach(k => { if (f.elements[k]) c[k] = f.elements[k].value; });
+    keys.forEach(k => { if (f.elements[k]) c[k] = f.elements[k].value; });
     lsSet(PREF_MAT_CONFIG, JSON.stringify(c));
     const out = matGerar(regs, c, mine);
     $("#mat-saida").innerHTML = out.html;
@@ -504,9 +607,7 @@ export async function baixarEtiquetas() {
 /* ================= Darwin Core =================
  * Padrão do GBIF/speciesLink/IPT: vírgula, UTF-8 sem BOM, nomes de termos oficiais.
  * Campos geográficos e taxonômicos por registro têm prioridade sobre o padrão do Material examinado. */
-export function exportarDarwinCore({ regs, mine }) {
-  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
-  const cfg = matConfig();
+export function buildDarwinCoreData({ regs, mine, cfg = matConfig() }) {
   const [paisPadraoBruto = "", estadoPadrao = ""] = cfg.prefixo.split(",").map(t => t.trim());
   const paisPadrao = paisPadraoBruto ? paisPadraoBruto.charAt(0).toUpperCase() + paisPadraoBruto.slice(1).toLowerCase() : "";
   const codPadrao = codPaisDe(paisPadrao);
@@ -516,11 +617,36 @@ export function exportarDarwinCore({ regs, mine }) {
     r.host ? `host: ${r.host}${r.hostGroup ? ` (${grupoCurto(r.hostGroup)})` : ""}` : "",
     mine && r.substrate ? `substrate: ${r.substrate}` : "",
   ].filter(Boolean).join(" | ");
-  const termos = ["occurrenceID", "basisOfRecord", "institutionCode", "catalogNumber", "otherCatalogNumbers", "recordNumber", "recordedBy",
+  const buildDynamic = r => {
+    const dyn = {};
+    if (mine) {
+      if (String(r.surveyMode || "").trim()) dyn.surveyMode = String(r.surveyMode).trim();
+      if (String(r.emergenceDepthCm ?? "").trim() !== "") {
+        const num = Number(String(r.emergenceDepthCm).replace(",", "."));
+        dyn.emergenceDepthCm = Number.isFinite(num) ? num : String(r.emergenceDepthCm).trim();
+      }
+      if (String(r.morphStage || "").trim()) dyn.morphStage = String(r.morphStage).trim();
+      if (r.silica === "sim") dyn.silica = true;
+      if (r.ctab === "sim") dyn.ctab = true;
+      const cult = String(r.cultureCode || "").trim() || resolvedCultureCode(r);
+      if (cult) dyn.cultureCode = cult;
+      if (String(r.hostDna || "").trim()) dyn.hostDna = String(r.hostDna).trim();
+      if (String(r.hostSeq || "").trim()) dyn.hostSeq = String(r.hostSeq).trim();
+      if (String(r.hostGenbank || "").trim()) dyn.hostGenbank = String(r.hostGenbank).trim();
+    } else {
+      if (String(r.museomicsStatus || "").trim()) dyn.museomicsStatus = String(r.museomicsStatus).trim();
+      if (String(r.loanReturnDate || "").trim()) dyn.loanReturnDate = String(r.loanReturnDate).trim();
+      if (r.loanReturned === "sim" || r.loanReturned === true) dyn.loanReturned = true;
+    }
+    return Object.keys(dyn).length ? JSON.stringify(dyn) : "";
+  };
+  const termos = [
+    "occurrenceID", "basisOfRecord", "institutionCode", "catalogNumber", "otherCatalogNumbers", "recordNumber", "recordedBy",
     "eventDate", "year", "month", "day", "country", "countryCode", "stateProvince", "municipality", "locality",
-    "decimalLatitude", "decimalLongitude", "geodeticDatum", "coordinateUncertaintyInMeters",
-    "scientificName", "scientificNameAuthorship", "kingdom", "family", "identifiedBy", "dateIdentified", "associatedTaxa", "associatedSequences",
-    "associatedMedia", "preparations", "occurrenceRemarks"];
+    "minimumElevationInMeters", "decimalLatitude", "decimalLongitude", "geodeticDatum", "coordinateUncertaintyInMeters",
+    "scientificName", "scientificNameAuthorship", "kingdom", "family", "typeStatus", "identifiedBy", "dateIdentified",
+    "associatedTaxa", "associatedSequences", "associatedMedia", "preparations", "dynamicProperties", "occurrenceRemarks",
+  ];
   const linhas = regs.map(r => {
     const data = mine ? r.date : r.collDate;
     const [ano, mes, dia] = partes(data);
@@ -536,18 +662,20 @@ export function exportarDarwinCore({ regs, mine }) {
       : (r.collector || "");
     const voucher = mine ? String(r.voucher || "").trim() : "";
     const barcode = mine ? String(r.barcode || "").trim() : "";
+    const typeRaw = String(r.typeStatus || "").trim();
     const v = {
       occurrenceID: mine ? (r.code || r.id) : `${r.collection || "colecao"}:${r.id}`,
       basisOfRecord: "PreservedSpecimen",
       institutionCode: mine ? cfg.herbario : (r.collection || ""),
-      catalogNumber: voucher || barcode,
-      otherCatalogNumbers: voucher && barcode && barcode !== voucher ? barcode : "",
+      catalogNumber: mine ? (voucher || barcode) : String(r.catalogNumber || "").trim(),
+      otherCatalogNumbers: mine && voucher && barcode && barcode !== voucher ? barcode : "",
       recordNumber: mine ? (r.code || "") : "",
       recordedBy: coletores,
       eventDate: iso(data), year: ano, month: mes, day: dia,
       country: paisRec, countryCode: codRec, stateProvince: estadoRec,
       municipality: mine ? (r.municipality || "") : "",
       locality: r.locality || "",
+      minimumElevationInMeters: mine && String(r.altitude ?? "").trim() !== "" ? String(r.altitude).trim() : "",
       decimalLatitude: p ? String(p[0]) : "", decimalLongitude: p ? String(p[1]) : "",
       geodeticDatum: p ? "WGS84" : "",
       coordinateUncertaintyInMeters: p ? (r.gpsAcc || "") : "",
@@ -555,15 +683,23 @@ export function exportarDarwinCore({ regs, mine }) {
       scientificNameAuthorship: mine ? (r.author || "") : "",
       kingdom: "Fungi",
       family: mine ? (r.family || "") : "",
+      typeStatus: typeRaw && normTxt(typeRaw) !== "material adicional" ? typeRaw : "",
       identifiedBy: r.determiner || "", dateIdentified: r.detDate || "",
       associatedTaxa: associados(r),
-      associatedSequences: mine ? String(r.genbank || "").split(/[,;\s]+/).filter(Boolean).join(" | ") : "",
-      associatedMedia: mine && r.photos ? r.photos : "",
+      associatedSequences: String(r.genbank || "").split(/[,;\s]+/).filter(Boolean).join(" | "),
+      associatedMedia: r.photos ? String(r.photos).trim() : "",
       preparations: mine ? (r.colltype || "") : "",
+      dynamicProperties: buildDynamic(r),
       occurrenceRemarks: String(r.notes || "").replace(/\s*\n\s*/g, " | "),
     };
     return termos.map(t => v[t] ?? "");
   });
+  return { termos, linhas };
+}
+
+export function exportarDarwinCore({ regs, mine }) {
+  if (!regs.length) { toast("Nenhum registro visível — ajuste a busca, os filtros ou a seleção."); return; }
+  const { termos, linhas } = buildDarwinCoreData({ regs, mine });
   const q = c => (/[",\n\r]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c));
   const txt = [termos, ...linhas].map(l => l.map(q).join(",")).join("\r\n");
   const a = document.createElement("a");

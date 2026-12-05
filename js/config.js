@@ -37,6 +37,8 @@ export const PREF_MAPA_CELULA = "phd-mapa-celula";
 export const PREF_MAPA_FUNDO = "phd-mapa-fundo";
 export const PREF_MAT_CONFIG = "phd-mat-config";
 export const PREF_ETQ_CONFIG = "phd-etq-config";
+export const PREF_LAST_FIELD = "phd-last-field";
+export const PREF_CULT_FILTER = "phd-cult-filter";
 
 export const USD_BRL_DEFAULT = 5.17;
 
@@ -53,6 +55,9 @@ export const LISTS = [
   "sites",
   "permits",
   "expenses",
+  "cultures",
+  "taxa",
+  "checklistMeta",
   "settings",
 ];
 
@@ -145,7 +150,15 @@ export const HOST_FLAT = Object.values(HOST_GROUPS).flat();
 export const LAB_CULTURA = ["isolada", "em andamento", "falhou", "não tentada"];
 export const LAB_DNA = ["extraído", "falhou"];
 export const LAB_LOCUS = ["sequenciado", "PCR ok", "falhou"];
-export const LAB_GENOMA = ["montado", "sequenciado", "enviado"];
+export const LAB_GENOMA = [
+  "GenBank",
+  "Funannotate",
+  "BUSCO ok",
+  "montado",
+  "sequenciado",
+  "enviado",
+  "planejado",
+];
 export const LOCI = [["ssu", "SSU"], ["lsu", "LSU"], ["tef1", "TEF1-α"], ["rpb1", "RPB1"], ["rpb2", "RPB2"]];
 export const COLL_TYPES = [
   "Fungo + hospedeiro + substrato",
@@ -154,6 +167,124 @@ export const COLL_TYPES = [
   "Cultura viva",
   "Amostra de DNA/sílica",
   "Outra",
+];
+
+/* Protocolo de campo, tríade, hospedeiro, herbários e culturas (Objetivos 1, 2, 3 e 5). */
+export const SURVEY_MODES = [
+  "Superfície (0–2 m)",
+  "Solo/subterrâneo (ninfa)",
+  "Emergente/teneral",
+];
+
+export const MORPH_STAGES = [
+  "teleomorfo",
+  "anamorfo",
+  "ambos",
+  "estéril",
+];
+
+export const HOST_DNA_STATUS = [
+  "extraído",
+  "falhou",
+  "não tentado",
+];
+
+export const HOST_SEQ_STATUS = [
+  "montado",
+  "sequenciado",
+  "Illumina enviado",
+  "Sanger/COI",
+  "falhou",
+];
+
+export const TYPE_STATUSES = [
+  "Holótipo",
+  "Isótipo",
+  "Parátipo",
+  "Epítipo",
+  "Lectótipo",
+  "Neótipo",
+  "Material adicional",
+];
+
+export const MUSEOMICS_STATUS = [
+  "não tentado",
+  "solicitado",
+  "DNA ok",
+  "sequenciado",
+  "falhou",
+];
+
+export const CULTURE_METHODS = [
+  "Ascósporos (Luangsa-ard 2018)",
+  "Conídios / corpos hifais (Hywel-Jones 1995)",
+  "Tecido de estroma",
+  "Outro",
+];
+
+export const CULTURE_MEDIA = [
+  "PDA",
+  "PSA",
+  "SDEYA",
+  "TrePY",
+  "Grace's + FBS",
+  "Outro",
+];
+
+export const CULTURE_PHASES = [
+  "RT diário (estereomicroscópio)",
+  "BOD 25 °C escuro (semanal)",
+  "Pura / mantida",
+  "Depositada",
+  "Encerrada / descartada",
+];
+
+export const CULTURE_CHECK_STATUS = [
+  "sem crescimento",
+  "germinação",
+  "crescimento lento",
+  "contaminada",
+  "repique realizado",
+  "pura",
+];
+
+export const CULTURE_VALIDATION = [
+  "pendente",
+  "confirmado",
+  "contaminante",
+];
+
+export const PRIMERS_OPHIO = [
+  {
+    locus: "SSU (18S)",
+    primers: "NS1 / NS4",
+    ref: "White et al. 1990",
+    notes: "rDNA nuclear pequeno (~1,1 kb); espinha dorsal de grandes clados em Ophiocordycipitaceae.",
+  },
+  {
+    locus: "LSU (28S)",
+    primers: "LR0R / LR5",
+    ref: "Vilgalys & Hester 1990; Rehner & Samuels 1994",
+    notes: "Domínios D1–D2 (~900 bp); posicionamento supraespecífico em Ophiocordyceps.",
+  },
+  {
+    locus: "TEF1-α",
+    primers: "983F / 2218R",
+    ref: "Rehner & Buckley 2005",
+    notes: "Fator de elongação (~950 bp); locus principal para delimitação de espécies (ASAP) e BEAST2 RRW.",
+  },
+  {
+    locus: "RPB1",
+    primers: "cRPB1 / RPB1Cr",
+    ref: "Castlebury et al. 2004; Sung et al. 2007",
+    notes: "Subunidade maior da RNA polimerase II (~700 bp); forte resolução em Hypocreales.",
+  },
+  {
+    locus: "RPB2",
+    primers: "fRPB2-5F / fRPB2-7cR",
+    ref: "Liu et al. 1999",
+    notes: "Segunda maior subunidade da RNA polimerase II (~1,0 kb); complementar ao RPB1 e TEF1-α.",
+  },
 ];
 
 export const MESES_SECOS = [7, 8, 9, 10]; // fora da estação chuvosa (nov–jun) do projeto

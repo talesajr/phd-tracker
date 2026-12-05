@@ -9,8 +9,9 @@ import {
   TRIP_TYPES,
 } from "../config.js";
 import { ehHemiptera, esc, fmtDate, hojeLocal } from "../norm.js";
-import { lsGet, lsSet, state } from "../state.js";
+import { cophylogenyStats, lsGet, lsSet, state } from "../state.js";
 import { $, registerView, switchView } from "../ui.js";
+import { openCultureCheckModal } from "./cultures.js";
 import {
   getActionQueue,
   openPermitEditor,
@@ -31,9 +32,28 @@ function openTripSub(subview) {
   }
 }
 
+function openCollSub(subview, extra = {}) {
+  switchView("coll");
+  if (subview) {
+    window.dispatchEvent(new CustomEvent("phd:coll-sub", { detail: { sub: subview, ...extra } }));
+  }
+}
+
 function runQueueAction(act) {
   if (!act || typeof act !== "object") return;
   const { view, subview, id, kind } = act;
+
+  if (view === "coll") {
+    const extra = {};
+    if (id) extra.id = id;
+    if (kind) extra.kind = kind;
+    if (kind === "culture" || kind === "culture-check") extra.filter = "todas";
+    openCollSub(subview || "mine", extra);
+    if (kind === "culture-check" && id) {
+      openCultureCheckModal(id);
+    }
+    return;
+  }
 
   if (kind === "permit" || (!kind && view === "trip" && subview === "licencas" && id)) {
     openTripSub("licencas");
@@ -90,7 +110,7 @@ export function renderDashFila() {
   }
 
   if (!filaAtual.length) {
-    listEl.innerHTML = `<div class="empty">Nenhuma licença vencendo, relatório pendente ou deadline urgente nos próximos 45 dias.</div>`;
+    listEl.innerHTML = `<div class="empty">Nenhuma checagem BOD, empréstimo de herbário, licença ou deadline urgente nos próximos 45 dias.</div>`;
     return;
   }
 
@@ -112,16 +132,59 @@ export function renderDashFila() {
   }).join("")}</div>`;
 }
 
+export function renderDashDeliverables() {
+  const box = $("#dash-deliverables");
+  if (!box) return;
+  const st = cophylogenyStats(true);
+  const tiles = [
+    {
+      sub: "cult",
+      label: "Culturas validadas (INPA-Fungos)",
+      value: `${st.inpaFungos}`,
+      note: `${st.validatedCultures} ${st.validatedCultures === 1 ? "validada por seq." : "validadas por seq."}`,
+      highlight: st.inpaFungos > 0 || st.validatedCultures > 0,
+    },
+    {
+      sub: "mine",
+      label: "Sequências & Genomas (NCBI)",
+      value: `${st.publicSeqs}`,
+      note: `${st.fungusGenome} ${st.fungusGenome === 1 ? "genoma fúngico pronto" : "genomas fúngicos prontos"}`,
+      highlight: st.publicSeqs > 0 || st.fungusGenome > 0,
+    },
+    {
+      sub: "mine",
+      label: "Vouchers em coleções BR",
+      value: `${st.depositedVouchers}`,
+      note: `de ${st.total} ${st.total === 1 ? "espécime Hemiptera" : "espécimes Hemiptera"}`,
+      highlight: st.depositedVouchers > 0,
+    },
+    {
+      sub: "mine",
+      label: "Pares Cofilogenia (Fungo + Hospedeiro)",
+      value: `${st.pairedReady}`,
+      note: st.pairedReady > 0 ? "Par fungo + hospedeiro pronto ✓" : "Genomas pareados (Obj. 5)",
+      highlight: st.pairedReady > 0,
+    },
+  ];
+  box.innerHTML = tiles.map(t => `
+    <button type="button" class="deliv-tile${t.highlight ? " highlight" : ""}" data-dash-coll-sub="${t.sub}">
+      <span class="deliv-label">${esc(t.label)}</span>
+      <span class="deliv-val">${esc(t.value)}</span>
+      <span class="deliv-note">${esc(t.note)}</span>
+    </button>`).join("");
+}
+
 export function renderDashLab() {
   const cb = $("#dash-lab-hemi");
   if (cb) cb.checked = dashLabSoHemiptera;
   const C = dashLabSoHemiptera ? state.collections.filter(ehHemiptera) : state.collections;
   const total = C.length;
-  const comDNA = C.filter(c => c.dna === "extraído").length;
+  const stats = cophylogenyStats(dashLabSoHemiptera);
+  const comDNA = stats.fungusDna;
   const conta = (k, v) => C.filter(c => c[k] === v).length;
-  const linha = (rotulo, base, ok, meio, falha, legenda) => {
+  const linha = (rotulo, base, ok, meio, falha, legenda, extraCls = "") => {
     const pct = n => (base ? (100 * n / base).toFixed(1) : 0);
-    return `<div class="lab-linha" title="${esc(legenda)}">
+    return `<div class="lab-linha${extraCls ? " " + extraCls : ""}" title="${esc(legenda)}">
       <span class="lab-rot">${esc(rotulo)}</span>
       <span class="lab-barra" role="img" aria-label="${esc(legenda)}">
         ${ok ? `<i class="ok" style="width:${pct(ok)}%"></i>` : ""}${meio ? `<i class="meio" style="width:${pct(meio)}%"></i>` : ""}${falha ? `<i class="falha" style="width:${pct(falha)}%"></i>` : ""}
@@ -134,13 +197,33 @@ export function renderDashLab() {
     return linha(rot, baseLoci, seq, pcr, f, `${rot}: ${seq} sequenciados, ${pcr} com PCR ok, ${f} falharam, de ${baseLoci}`);
   }).join("");
   const cult = conta("culture", "isolada"), cultAnd = conta("culture", "em andamento"), cultF = conta("culture", "falhou");
-  const gen = conta("genome", "montado") + conta("genome", "sequenciado"), genEnv = conta("genome", "enviado");
-  const comAcesso = C.filter(c => String(c.genbank || "").trim()).length;
+  const gen = stats.fungusGenome;
+  const genEnv = conta("genome", "enviado");
+  const hostDnaOk = stats.hostDna;
+  const hostDnaFail = conta("hostDna", "falhou");
+  const hostSeqOk = stats.hostGenome;
+  const hostSeqMid = conta("hostSeq", "Illumina enviado") + conta("hostSeq", "Sanger/COI");
+  const hostSeqFail = conta("hostSeq", "falhou");
+  const paired = stats.pairedReady;
+  const comAcesso = stats.publicSeqs;
+  const pctPaired = total ? (100 * paired / total).toFixed(1) : 0;
+  const pairedTip = `Pares Cofilogenia (Obj. 5): ${paired} de ${total} coletas com genoma do fungo montado e hospedeiro sequenciado/montado`;
+
   $("#dash-lab").innerHTML = total ? `
     ${linha("Cultura", total, cult, cultAnd, cultF, `Culturas: ${cult} isoladas, ${cultAnd} em andamento, ${cultF} falharam, de ${total} coletas`)}
-    ${linha("DNA", total, comDNA, 0, conta("dna", "falhou"), `DNA: ${comDNA} extraídos de ${total} coletas`)}
+    ${linha("DNA Fungo", total, comDNA, 0, conta("dna", "falhou"), `DNA fúngico: ${comDNA} extraídos de ${total} coletas`)}
     ${htmlLoci}
-    ${linha("Genoma", baseLoci, gen, genEnv, 0, `Genoma: ${gen} sequenciados ou montados, ${genEnv} enviados`)}
+    ${linha("Genoma Fungo", baseLoci, gen, genEnv, 0, `Genoma fúngico: ${gen} sequenciados/montados/BUSCO/GenBank, ${genEnv} enviados`)}
+    <div class="lab-sep" aria-hidden="true"></div>
+    ${linha("DNA Hospedeiro", total, hostDnaOk, 0, hostDnaFail, `DNA do hospedeiro: ${hostDnaOk} extraídos, ${hostDnaFail} falharam, de ${total} coletas`)}
+    ${linha("Genoma Hospedeiro", total, hostSeqOk, hostSeqMid, hostSeqFail, `Genoma do hospedeiro: ${hostSeqOk} montados/sequenciados, ${hostSeqMid} enviados/COI, ${hostSeqFail} falharam, de ${total} coletas`)}
+    <div class="lab-linha lab-cophylo" title="${esc(pairedTip)}">
+      <span class="lab-rot">Pares Cofilogenia${paired > 0 ? ` <span class="cophylo-badge">Obj. 5 ✓</span>` : ""}</span>
+      <span class="lab-barra" role="img" aria-label="${esc(pairedTip)}">
+        ${paired ? `<i class="ok" style="width:${pctPaired}%"></i>` : ""}
+      </span>
+      <span class="lab-num"><b>${paired}</b><small>/${total}</small></span>
+    </div>
     <div class="lab-legenda"><span><i class="ok"></i>concluído</span><span><i class="meio"></i>em andamento / PCR ok</span><span><i class="falha"></i>falhou</span>
       <span class="lab-gb">GenBank: <b>${comAcesso}</b> ${comAcesso === 1 ? "coleta" : "coletas"} com acesso</span></div>`
     : `<div class="empty">${dashLabSoHemiptera && state.collections.length ? "Nenhuma coleta em Hemiptera ainda — desmarque “Só Hemiptera” para ver todas." : "Nenhuma coleta ainda."}</div>`;
@@ -165,6 +248,7 @@ export function renderDash() {
     <div class="card tile" role="button" tabindex="0" ${nextTrip ? `data-dash-trip="${esc(nextTrip.id)}"` : `data-dash-nav="trip"`} style="cursor:pointer;"><div class="label">Próxima viagem</div><div class="value" style="font-size:17px; line-height:1.3; margin-top:6px;">${nextTrip ? esc(nextTrip.title) : "—"}</div><div class="note">${nextTrip ? fmtDate(nextTrip.start) + (nextTrip.location ? " · " + esc(nextTrip.location) : "") : "nada agendado"}</div></div>`;
 
   renderDashFila();
+  renderDashDeliverables();
 
   const nowActs = state.activities.filter(a => a.quarters[CURQ]);
   $("#dash-now").innerHTML = nowActs.map(a => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="cron">
@@ -221,6 +305,11 @@ function handleDashActivate(target) {
     if (item?.action) runQueueAction(item.action);
     return;
   }
+  const collSubBtn = target.closest("[data-dash-coll-sub]");
+  if (collSubBtn) {
+    openCollSub(collSubBtn.dataset.dashCollSub);
+    return;
+  }
   const tripRow = target.closest("[data-dash-trip]");
   if (tripRow) {
     const id = tripRow.dataset.dashTrip;
@@ -251,7 +340,7 @@ export function initDash() {
   view?.addEventListener("keydown", e => {
     if (e.key !== "Enter" && e.key !== " ") return;
     if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
-    if (!e.target.closest("[data-dash-nav], [data-dash-trip], [data-fila-idx]")) return;
+    if (!e.target.closest("[data-dash-nav], [data-dash-trip], [data-fila-idx], [data-dash-coll-sub]")) return;
     e.preventDefault();
     handleDashActivate(e.target);
   });

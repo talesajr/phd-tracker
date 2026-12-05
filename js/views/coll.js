@@ -1,16 +1,25 @@
-/* ================= aba: coletas (lista, planilha editável, desfazer e qualidade) ================= */
+/* ================= aba: coletas (lista, planilha editável, culturas, desfazer e qualidade) ================= */
 import {
   COLL_TYPES,
+  HOST_DNA_STATUS,
   HOST_FLAT,
   HOST_GROUPS,
+  HOST_SEQ_STATUS,
   LAB_CULTURA,
   LAB_DNA,
   LAB_GENOMA,
   LAB_LOCUS,
   LOCI,
+  MORPH_STAGES,
+  MUSEOMICS_STATUS,
   PREF_COLL_HEMI,
   PREF_COLL_VIEW,
+  PREF_CULT_FILTER,
   PREF_GRID_GRUPO,
+  PREF_LAST_FIELD,
+  PRIMERS_OPHIO,
+  SURVEY_MODES,
+  TYPE_STATUSES,
 } from "../config.js";
 import {
   abrirEtiquetas,
@@ -22,9 +31,12 @@ import {
 import { initGbifModal, sugerirGrupos } from "../gbif.js";
 import { initImportModal, openImportModal } from "../import.js";
 import {
+  diffDaysISO,
   ehHemiptera,
   esc,
+  fmtDate,
   hojeLocal,
+  isCophylogenyReady,
   isSafeHttpUrl,
   nextCollCode,
   normBusca,
@@ -36,16 +48,21 @@ import {
   uid,
 } from "../norm.js";
 import {
+  collectionById,
+  culturesForCollection,
+  dueHerbariumLoans,
   lsGet,
   lsSet,
   preencherGrupoAprendido,
   save,
   siteById,
+  sitesDaViagem,
   state,
 } from "../state.js";
 import {
   $,
   capturarGPS,
+  closeModal,
   confirmDialog,
   markDirty,
   openModal,
@@ -55,12 +72,17 @@ import {
   switchView,
   toast,
 } from "../ui.js";
+import {
+  openCultureCheckModal,
+  openCultureEditor,
+  renderCultures,
+} from "./cultures.js";
 
 let collSub = "mine";
 let collQuery = "";
 let collSoHemiptera = lsGet(PREF_COLL_HEMI) === "1";
 let collView = lsGet(PREF_COLL_VIEW) === "planilha" ? "planilha" : "lista";
-let collFiltro = null; // { id, rotulo, fn? } da verificação aplicada à lista/planilha
+let collFiltro = null; // { id, rotulo, scope?, fn? } da verificação aplicada à lista/planilha
 const collSort = { mine: { key: "date", dir: "desc" }, ext: { key: "collection", dir: "asc" } };
 
 let listaDups = new Set();
@@ -78,9 +100,20 @@ const LARG_1A_COL = 98; // coluna fixa com caixinha, número e ↗
  * já começa a capturar sozinho; o resto se completa depois, no notebook. */
 const modoCampo = () => matchMedia("(max-width: 700px)").matches || matchMedia("(pointer: coarse)").matches;
 
-const gridLista = () => (collSub === "mine" ? "collections" : "samples");
+const gridLista = () => (collSub === "ext" ? "samples" : "collections");
 const gridRec = id => state[gridLista()].find(x => x.id === id);
 const gridSelecionados = () => gridFiltered.filter(r => gridSel.has(r.id));
+
+const YES_SET = new Set(["sim", "s", "yes", "y", "true", "1", "x", "ok", "verdadeiro"]);
+
+function normGridCell(col, valor) {
+  if (col.simOnly) {
+    const v = String(valor ?? "").trim();
+    if (!v) return "";
+    return YES_SET.has(normTxt(v)) ? "sim" : "";
+  }
+  return normCell(col, valor, state.sites.map(x => x.name));
+}
 
 function codigosDuplicados() {
   const cont = new Map();
@@ -100,18 +133,113 @@ function syncSiteId(dados) {
   return dados;
 }
 
-function collFields({ campo = false } = {}) {
+function normalizeMineRecord(d) {
+  const dados = normRecordCoords(d, true);
+  if ("altitude" in dados) dados.altitude = normCell({ norm: "num" }, dados.altitude);
+  if ("emergenceDepthCm" in dados) dados.emergenceDepthCm = normCell({ norm: "num" }, dados.emergenceDepthCm);
+  if ("silica" in dados) dados.silica = dados.silica === "sim" ? "sim" : "";
+  if ("ctab" in dados) dados.ctab = dados.ctab === "sim" ? "sim" : "";
+  return syncSiteId(dados);
+}
+
+function normalizeSampleRecord(d) {
+  const dados = normRecordCoords(d, false);
+  if ("loanReturned" in dados) dados.loanReturned = dados.loanReturned === "sim" ? "sim" : "";
+  return dados;
+}
+
+function loadLastField() {
+  try {
+    const raw = JSON.parse(lsGet(PREF_LAST_FIELD) || "null");
+    if (raw && typeof raw === "object") {
+      return {
+        repeat: raw.repeat !== false,
+        date: String(raw.date || ""),
+        locality: String(raw.locality || ""),
+        site: String(raw.site || ""),
+        siteId: String(raw.siteId || ""),
+        tripId: String(raw.tripId || ""),
+        surveyMode: String(raw.surveyMode || ""),
+      };
+    }
+  } catch {}
+  return { repeat: true, date: "", locality: "", site: "", siteId: "", tripId: "", surveyMode: "" };
+}
+
+function saveLastField(patch) {
+  const next = { ...loadLastField(), ...patch };
+  lsSet(PREF_LAST_FIELD, JSON.stringify(next));
+  return next;
+}
+
+function hasLastFieldValues(lf) {
+  return !!(lf && (lf.locality || lf.site || lf.siteId || lf.tripId || lf.surveyMode || lf.date));
+}
+
+function tripOptions(preferType = "campo") {
+  const trips = [...(state.trips || [])].filter(Boolean).sort((a, b) => {
+    const pa = a.type === preferType ? 0 : 1;
+    const pb = b.type === preferType ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    return String(b.start || "").localeCompare(String(a.start || ""));
+  });
+  return [
+    ["", "— (sem vínculo)"],
+    ...trips.map(t => {
+      const rot = [t.title || t.location || "Viagem", t.start ? t.start.slice(0, 7) : ""].filter(Boolean).join(" · ");
+      return [t.id, rot];
+    }),
+  ];
+}
+
+function wireTripPrefill(wrap) {
+  const tripSel = wrap?.querySelector('[name="tripId"]');
+  if (!tripSel) return;
+  tripSel.addEventListener("change", () => {
+    const trip = (state.trips || []).find(t => t && t.id === tripSel.value);
+    if (!trip) return;
+    const siteSel = wrap.querySelector('[name="site"]');
+    const locInput = wrap.querySelector('[name="locality"]');
+    const { ids } = sitesDaViagem(trip);
+    const firstSite = ids.length ? siteById(ids[0]) : null;
+    if (siteSel && !siteSel.value && firstSite?.name) {
+      if ([...siteSel.options].some(o => o.value === firstSite.name)) {
+        siteSel.value = firstSite.name;
+        siteSel.classList.remove("ajustado");
+        void siteSel.offsetWidth;
+        siteSel.classList.add("ajustado");
+      }
+    }
+    if (locInput && !locInput.value.trim()) {
+      const fallbackLoc = firstSite?.name || trip.location || "";
+      if (fallbackLoc) locInput.value = fallbackLoc;
+    }
+  });
+}
+
+function startModalGPS() {
+  const statusEl = $('#modal-fields [data-status="gps"]');
+  return capturarGPS(statusEl, fix => {
+    const f = n => $(`#modal-fields [name="${n}"]`);
+    if (!f("lat")) return false; // janela fechada
+    f("lat").value = fix.lat.toFixed(6);
+    f("lon").value = fix.lon.toFixed(6);
+    if (f("gpsAcc")) f("gpsAcc").value = String(fix.acc);
+    if (fix.alt != null) {
+      if (f("altitude")) f("altitude").value = String(fix.alt);
+      else if (f("alt")) f("alt").value = String(fix.alt);
+    }
+    return true;
+  }, { showStop: true });
+}
+
+function collFields({ campo = false, editId = null } = {}) {
   const depois = campo; // no modo campo, estes vão para "Mais campos"
+  const nCult = editId ? culturesForCollection(editId).length : 0;
   return [
     { key: "date", label: "Data", type: "date", half: true, default: hojeLocal() },
     { key: "code", label: "Coleta (código)", half: true, default: nextCollCode(state.collections) },
-    { key: "photographed", label: "Fotografado", type: "select", half: true, options: [["nao", "Não"], ["sim", "Sim"]] },
-    { key: "colltype", label: "Tipo da coleção", type: "select", half: true, options: COLL_TYPES.map(t => [t, t]), more: depois },
-    { key: "voucher", label: "Voucher de herbário", half: true, more: depois },
-    { key: "barcode", label: "Barcode de herbário", half: true, more: depois },
-    { key: "currentId", label: "ID atual (nome científico provisório)" },
-    { key: "host", label: "Hospedeiro", half: true },
-    { key: "hostGroup", label: "Grupo do hospedeiro", type: "select", groups: HOST_GROUPS, half: true },
+    { key: "tripId", label: "Expedição / viagem (campo)", type: "select", options: tripOptions("campo") },
     { key: "locality", label: "Localidade" },
     {
       key: "site",
@@ -123,7 +251,26 @@ function collFields({ campo = false } = {}) {
     { key: "lon", label: "Longitude (graus decimais)", half: true, inputmode: "decimal" },
     { key: "gps", label: campo ? "📍 Recapturar GPS" : "📍 Capturar com o GPS do aparelho", type: "button", status: true },
     { key: "gpsAcc", label: "Precisão GPS (m)", half: true, inputmode: "decimal" },
+    { key: "altitude", label: "Altitude (m)", half: true, inputmode: "decimal" },
+    { key: "currentId", label: "ID atual (nome científico provisório)" },
+    { key: "host", label: "Hospedeiro", half: true },
+    { key: "hostGroup", label: "Grupo do hospedeiro", type: "select", groups: HOST_GROUPS, half: true },
+    { key: "surveyMode", label: "Modo de busca (protocolo)", type: "select", half: true, options: [["", "—"], ...SURVEY_MODES.map(v => [v, v])] },
+    { key: "emergenceDepthCm", label: "Profundidade solo (cm)", half: true, inputmode: "decimal" },
+    { key: "morphStage", label: "Fase (morfo)", type: "select", half: true, options: [["", "—"], ...MORPH_STAGES.map(v => [v, v])] },
+    { key: "photographed", label: "Fotografado", type: "select", half: true, options: [["nao", "Não"], ["sim", "Sim"]] },
+    { key: "silica", label: "Backup DNA sílica-gel", type: "select", half: true, options: [["", "Não / —"], ["sim", "Sim"]] },
+    { key: "ctab", label: "Backup úmido CTAB", type: "select", half: true, options: [["", "Não / —"], ["sim", "Sim"]] },
     { key: "substrate", label: "Substrato" },
+    ...(editId ? [{
+      key: "isolate",
+      label: nCult ? `🧫 + Isolar cultura (${nCult} vinculada${nCult > 1 ? "s" : ""})` : "🧫 + Isolar cultura (BOD 25 °C)",
+      type: "button",
+      status: true,
+    }] : []),
+    { key: "colltype", label: "Tipo da coleção", type: "select", half: true, options: COLL_TYPES.map(t => [t, t]), more: depois },
+    { key: "voucher", label: "Voucher de herbário", half: true, more: depois },
+    { key: "barcode", label: "Barcode de herbário", half: true, more: depois },
     { key: "photos", label: "Pasta de fotos (link do Google Drive — opcional)", more: depois },
     { key: "drive", label: "🔍 Abrir as fotos desta coleta no Drive", type: "button", more: depois },
     { key: "notes", label: "Notas", type: "textarea" },
@@ -135,18 +282,24 @@ function collFields({ campo = false } = {}) {
     { key: "stateProv", label: "Estado", half: true, more: true, default: "Amazonas" },
     { key: "municipality", label: "Município", half: true, more: true },
     { key: "addColl", label: "Coletores adicionais (ex.: Araújo, J.P.M.; Zartman, C.E.)", half: true, more: true },
-    { key: "culture", label: "Cultura", type: "select", half: true, more: true, options: [["", "—"], ...LAB_CULTURA.map(v => [v, v])] },
-    { key: "dna", label: "DNA", type: "select", half: true, more: true, options: [["", "—"], ...LAB_DNA.map(v => [v, v])] },
+    { key: "culture", label: "Cultura (status)", type: "select", half: true, more: true, options: [["", "—"], ...LAB_CULTURA.map(v => [v, v])] },
+    { key: "cultureCode", label: "Código da cultura (INPA-Fungos …)", half: true, more: true },
+    { key: "dna", label: "DNA fungo", type: "select", half: true, more: true, options: [["", "—"], ...LAB_DNA.map(v => [v, v])] },
     ...LOCI.map(([k, rot]) => ({ key: k, label: rot, type: "select", half: true, more: true, options: [["", "—"], ...LAB_LOCUS.map(v => [v, v])] })),
-    { key: "genome", label: "Genoma", type: "select", half: true, more: true, options: [["", "—"], ...LAB_GENOMA.map(v => [v, v])] },
-    { key: "genbank", label: "GenBank (acessos, separados por vírgula)", more: true },
+    { key: "genome", label: "Genoma fungo", type: "select", half: true, more: true, options: [["", "—"], ...LAB_GENOMA.map(v => [v, v])] },
+    { key: "genbank", label: "GenBank fungo (acessos, separados por vírgula)", more: true },
+    { key: "hostDna", label: "DNA hospedeiro (cofilogenia)", type: "select", half: true, more: true, options: [["", "—"], ...HOST_DNA_STATUS.map(v => [v, v])] },
+    { key: "hostSeq", label: "Seq. hospedeiro (Illumina / COI)", type: "select", half: true, more: true, options: [["", "—"], ...HOST_SEQ_STATUS.map(v => [v, v])] },
+    { key: "hostGenbank", label: "GenBank hospedeiro (acessos)", more: true },
   ];
 }
 
 function sampleFields() {
   return [
+    { key: "collection", label: "Coleção / Herbário (ex: FLOR, IAN, K, C, CBS)", half: true },
+    { key: "catalogNumber", label: "Nº de catálogo / voucher", half: true },
     { key: "source", label: "Fonte (ex: empréstimo, visita, doação)", half: true },
-    { key: "collection", label: "Coleção (ex: FLOR, IAN, K, CBS)", half: true },
+    { key: "typeStatus", label: "Status de tipo", type: "select", half: true, options: [["", "—"], ...TYPE_STATUSES.map(v => [v, v])] },
     { key: "currentId", label: "ID atual" },
     { key: "host", label: "Hospedeiro", half: true },
     { key: "hostGroup", label: "Grupo do hospedeiro", type: "select", groups: HOST_GROUPS, half: true },
@@ -157,34 +310,88 @@ function sampleFields() {
     { key: "collDate", label: "Data de coleta (ex: 1998-03-12 ou mar/1998)", half: true },
     { key: "determiner", label: "Determinador", half: true },
     { key: "detDate", label: "Data de determinação", half: true },
+    { key: "loanReturnDate", label: "Prazo de devolução do empréstimo", type: "date", half: true },
+    { key: "loanReturned", label: "Empréstimo devolvido", type: "select", half: true, options: [["", "Não / em posse"], ["sim", "Sim (devolvido)"]] },
+    { key: "museomicsStatus", label: "Museômica / DNA histórico", type: "select", half: true, options: [["", "—"], ...MUSEOMICS_STATUS.map(v => [v, v])] },
+    { key: "genbank", label: "GenBank (acessos)", half: true },
+    { key: "tripId", label: "Visita a herbário (viagem)", type: "select", options: tripOptions("herbário") },
+    { key: "photos", label: "Fotos / pasta no Drive (link https://…)" },
+    { key: "drive", label: "🔍 Abrir fotos no Drive", type: "button" },
     { key: "notes", label: "Notas", type: "textarea" },
   ];
 }
 
-const gpsAction = act => {
-  if (act === "drive") { // abre o link salvo, ou procura pelo código no Drive
-    const codigo = $("#modal-fields [name=code]")?.value?.trim() || "";
-    const link = $("#modal-fields [name=photos]")?.value?.trim() || "";
-    const url = photoUrl({ code: codigo, photos: link });
-    if (!url || !isSafeHttpUrl(url)) {
-      alert("Preencha o código da coleta (ou um link http/https da pasta) primeiro.");
+function makeModalAction(editId = null) {
+  return act => {
+    if (act === "isolate" && editId) {
+      closeModal();
+      openCultureEditor(null, { collectionId: editId });
       return;
     }
-    window.open(url, "_blank", "noopener");
-    return;
-  }
-  if (act !== "gps") return;
-  capturarGPS();
-};
+    if (act === "drive") { // abre o link salvo, ou procura pelo código no Drive
+      const codigo = $("#modal-fields [name=code]")?.value?.trim()
+        || $("#modal-fields [name=catalogNumber]")?.value?.trim()
+        || $("#modal-fields [name=collection]")?.value?.trim()
+        || "";
+      const link = $("#modal-fields [name=photos]")?.value?.trim() || "";
+      const url = photoUrl({ code: codigo, photos: link });
+      if (!url || !isSafeHttpUrl(url)) {
+        alert("Preencha o código da coleta (ou um link http/https da pasta) primeiro.");
+        return;
+      }
+      window.open(url, "_blank", "noopener");
+      return;
+    }
+    if (act === "gps") startModalGPS();
+  };
+}
 
 function collMatches(obj, q) {
   const nq = normBusca(q).trim();
   if (!nq) return true;
   const hay = Object.entries(obj)
-    .filter(([k]) => k !== "id" && k !== "_u" && k !== "siteId")
+    .filter(([k]) => k !== "id" && k !== "_u" && k !== "siteId" && k !== "tripId")
     .map(([, v]) => v)
     .join(" ");
   return normBusca(hay).includes(nq);
+}
+
+function renderCophyloCell(rec) {
+  if (isCophylogenyReady(rec)) {
+    return `<span class="badge b-good cophylo-badge" title="Fungo montado e hospedeiro sequenciado/montado (Obj. 5)"><i></i>Par cofilogenia ✓</span>`;
+  }
+  if (rec.genome || rec.hostSeq || rec.hostDna) {
+    return `<span class="coords">parcial</span>`;
+  }
+  return `<span class="coords">—</span>`;
+}
+
+function renderLoanStatus(s) {
+  const parts = [];
+  if (s.loanReturnDate) {
+    if (s.loanReturned === "sim" || s.loanReturned === true) {
+      parts.push(`<span class="badge b-good"><i></i>Devolvido</span>`);
+    } else {
+      const days = diffDaysISO(hojeLocal(), s.loanReturnDate);
+      if (days !== null && days < 0) {
+        parts.push(`<span class="badge b-crit" title="Empréstimo vencido em ${esc(fmtDate(s.loanReturnDate))}"><i></i>Vencido (${Math.abs(days)}d)</span>`);
+      } else if (days !== null && days <= 30) {
+        parts.push(`<span class="badge b-warn" title="Prazo de devolução: ${esc(fmtDate(s.loanReturnDate))}"><i></i>Devolver em ${days}d</span>`);
+      } else {
+        parts.push(`<span class="coords">Devol.: ${esc(fmtDate(s.loanReturnDate))}</span>`);
+      }
+    }
+  }
+  if (s.museomicsStatus && s.museomicsStatus !== "não tentado") {
+    parts.push(`<span class="tag-chip">DNA: ${esc(s.museomicsStatus)}</span>`);
+  }
+  if (s.genbank) {
+    parts.push(`<span class="coords" title="GenBank: ${esc(s.genbank)}">GB ✓</span>`);
+  }
+  if (isSafeHttpUrl(s.photos)) {
+    parts.push(`<a href="${esc(s.photos)}" target="_blank" rel="noopener" title="Abrir fotos no Drive" style="text-decoration:none;">📷</a>`);
+  }
+  return parts.length ? `<div class="tag-row">${parts.join("")}</div>` : "—";
 }
 
 /* Colunas da tabela: cabeçalho, célula e ordenação definidos num lugar só.
@@ -194,15 +401,38 @@ const COLL_COLS = {
     {
       key: "code", label: "Coleta", type: "nat",
       cell: c => `<span style="font-weight:650; white-space:nowrap;">${esc(c.code || "—")}</span>`
-        + (listaDups.has(normTxt(c.code)) ? ` <span class="dup-tag" title="Código repetido — renumere um dos registros">⚠ repetido</span>` : ""),
+        + (listaDups.has(normTxt(c.code)) ? ` <span class="dup-tag" title="Código repetido — renumere um dos registros">⚠ repetido</span>` : "")
+        + (c.morphStage ? `<div class="coords">${esc(c.morphStage)}</div>` : ""),
     },
     { key: "date", label: "Data", type: "date", cls: "num", cell: c => esc(c.date || "—") },
     { key: "colltype", label: "Tipo", type: "txt", cell: c => esc(c.colltype || "—") },
     { key: "currentId", label: "ID atual", type: "txt", cell: c => `<i>${esc(c.currentId || "—")}</i>` },
     { key: "host", label: "Hospedeiro", type: "txt", cell: c => esc(c.host || "—") },
     { key: "hostGroup", label: "Grupo", type: "txt", cell: c => esc(c.hostGroup || "—") },
-    { key: "locality", label: "Localidade", type: "txt", cell: c => `${esc(c.locality || "—")}${(c.lat || c.lon) ? `<div class="coords">${esc(c.lat)}, ${esc(c.lon)}</div>` : ""}` },
+    {
+      key: "locality", label: "Localidade", type: "txt",
+      cell: c => `${esc(c.locality || "—")}${(c.lat || c.lon || c.altitude)
+        ? `<div class="coords">${[c.lat && c.lon ? `${c.lat}, ${c.lon}` : [c.lat, c.lon].filter(Boolean).join(", "), c.altitude ? `${c.altitude} m` : ""].filter(Boolean).map(esc).join(" · ")}</div>`
+        : ""}`,
+    },
     { key: "voucher", label: "Voucher / barcode", type: "nat", cell: c => `${esc(c.voucher || "—")}${c.barcode ? `<div class="coords">${esc(c.barcode)}</div>` : ""}` },
+    {
+      key: "_lab", label: "Lab / Cult.", type: "txt",
+      sortVal: c => (isCophylogenyReady(c) ? "2" : culturesForCollection(c.id).length ? "1" : ""),
+      cell: c => {
+        const cults = culturesForCollection(c.id);
+        const bits = [];
+        if (isCophylogenyReady(c)) {
+          bits.push(`<span class="badge b-good cophylo-badge" title="Fungo montado + hospedeiro sequenciado/montado (Obj. 5)"><i></i>Par cofilogenia ✓</span>`);
+        }
+        if (cults.length > 0) {
+          bits.push(`<button type="button" class="tag-chip link-chip" data-isolate="${esc(c.id)}" title="${cults.length} cultura(s) vinculada(s) — clique para novo isolamento">🧫 ${cults.length} · + Isolar</button>`);
+        } else {
+          bits.push(`<button type="button" class="link-btn" data-isolate="${esc(c.id)}" title="Iniciar isolamento de cultura na BOD 25 °C" style="font-size:12px;">+ Isolar cultura</button>`);
+        }
+        return `<div class="tag-row">${bits.join("")}</div>`;
+      },
+    },
     {
       key: "photographed", label: "Foto", type: "txt", sortVal: c => (c.photographed === "sim" ? "1" : ""),
       cell: c => {
@@ -215,7 +445,13 @@ const COLL_COLS = {
     },
   ],
   ext: [
-    { key: "collection", label: "Coleção", type: "nat", cell: s => `<span style="font-weight:650; white-space:nowrap;">${esc(s.collection || "—")}</span>` },
+    {
+      key: "collection", label: "Coleção / Catálogo", type: "nat",
+      cell: s => `<span style="font-weight:650; white-space:nowrap;">${esc(s.collection || "—")}</span>`
+        + (s.catalogNumber ? `<div class="coords">${esc(s.catalogNumber)}</div>` : "")
+        + (s.typeStatus && normTxt(s.typeStatus) !== "material adicional"
+          ? `<div style="margin-top:2px;"><span class="badge b-blue"><i></i>${esc(s.typeStatus)}</span></div>` : ""),
+    },
     { key: "source", label: "Fonte", type: "txt", cell: s => esc(s.source || "—") },
     { key: "currentId", label: "ID atual", type: "txt", cell: s => `<i>${esc(s.currentId || "—")}</i>` },
     { key: "host", label: "Hospedeiro", type: "txt", cell: s => esc(s.host || "—") },
@@ -223,6 +459,11 @@ const COLL_COLS = {
     { key: "locality", label: "Localidade", type: "txt", cell: s => `${esc(s.locality || "—")}${(s.lat || s.lon) ? `<div class="coords">${esc(s.lat)}, ${esc(s.lon)}</div>` : ""}` },
     { key: "collector", label: "Coletor · data", type: "txt", cell: s => `${esc(s.collector || "—")}${s.collDate ? `<div class="coords">${esc(s.collDate)}</div>` : ""}` },
     { key: "determiner", label: "Determinador · data", type: "txt", cell: s => `${esc(s.determiner || "—")}${s.detDate ? `<div class="coords">${esc(s.detDate)}</div>` : ""}` },
+    {
+      key: "loanReturnDate", label: "Empréstimo / Lab", type: "date",
+      sortVal: s => (s.loanReturned === "sim" || s.loanReturned === true ? "" : String(s.loanReturnDate || "")),
+      cell: s => renderLoanStatus(s),
+    },
   ],
 };
 
@@ -241,18 +482,29 @@ const GRID_COLS = {
     { key: "lat", label: "Latitude", w: 100, type: "txt", norm: "coord" },
     { key: "lon", label: "Longitude", w: 100, type: "txt", norm: "coord" },
     { key: "gpsAcc", label: "Precisão GPS (m)", w: 92, type: "nat", norm: "num" },
+    { key: "altitude", label: "Altitude (m)", w: 92, type: "nat", norm: "num" },
     { key: "substrate", label: "Substrato", w: 155, type: "txt" },
+    { key: "surveyMode", label: "Modo de busca", w: 175, type: "txt", norm: "lista", opcoes: SURVEY_MODES, list: "dl-survey" },
+    { key: "emergenceDepthCm", label: "Profund. (cm)", w: 96, type: "nat", norm: "num" },
+    { key: "morphStage", label: "Fase (morfo)", w: 112, type: "txt", norm: "lista", opcoes: MORPH_STAGES, list: "dl-morph" },
+    { key: "silica", label: "Sílica", w: 68, type: "txt", simOnly: true, list: "dl-sim" },
+    { key: "ctab", label: "CTAB", w: 68, type: "txt", simOnly: true, list: "dl-sim" },
     { key: "colltype", label: "Tipo da coleção", w: 175, type: "txt", norm: "colltype", list: "dl-tipo" },
     { key: "voucher", label: "Voucher", w: 115, type: "nat" },
     { key: "barcode", label: "Barcode", w: 115, type: "nat" },
     { key: "photographed", label: "Foto", w: 74, type: "txt", norm: "bool", list: "dl-simnao" },
     { key: "photos", label: "Pasta de fotos", w: 160, type: "txt" },
     { key: "notes", label: "Notas", w: 260, type: "txt" },
+    { key: "_cophylo", label: "Cofilogenia", w: 148, type: "txt", lab: true, readonly: true, sortVal: r => (isCophylogenyReady(r) ? "1" : "") },
     { key: "culture", label: "Cultura", w: 120, type: "txt", norm: "lista", opcoes: LAB_CULTURA, list: "dl-cultura", lab: true },
-    { key: "dna", label: "DNA", w: 100, type: "txt", norm: "lista", opcoes: LAB_DNA, list: "dl-dna", lab: true },
+    { key: "cultureCode", label: "Cód. cultura", w: 145, type: "txt", lab: true },
+    { key: "dna", label: "DNA fungo", w: 100, type: "txt", norm: "lista", opcoes: LAB_DNA, list: "dl-dna", lab: true },
     ...LOCI.map(([k, rot]) => ({ key: k, label: rot, w: 108, type: "txt", norm: "lista", opcoes: LAB_LOCUS, list: "dl-locus", lab: true })),
-    { key: "genome", label: "Genoma", w: 115, type: "txt", norm: "lista", opcoes: LAB_GENOMA, list: "dl-genoma", lab: true },
-    { key: "genbank", label: "GenBank (acessos)", w: 210, type: "txt", lab: true },
+    { key: "genome", label: "Genoma fungo", w: 120, type: "txt", norm: "lista", opcoes: LAB_GENOMA, list: "dl-genoma", lab: true },
+    { key: "genbank", label: "GenBank fungo", w: 195, type: "txt", lab: true },
+    { key: "hostDna", label: "DNA hospedeiro", w: 122, type: "txt", norm: "lista", opcoes: HOST_DNA_STATUS, list: "dl-host-dna", lab: true },
+    { key: "hostSeq", label: "Seq. hospedeiro", w: 132, type: "txt", norm: "lista", opcoes: HOST_SEQ_STATUS, list: "dl-host-seq", lab: true },
+    { key: "hostGenbank", label: "GenBank hospedeiro", w: 185, type: "txt", lab: true },
     { key: "family", label: "Família", w: 170, type: "txt", etq: true },
     { key: "author", label: "Autor do nome", w: 190, type: "txt", etq: true },
     { key: "determiner", label: "Determinador", w: 160, type: "txt", etq: true },
@@ -264,7 +516,9 @@ const GRID_COLS = {
   ],
   ext: [
     { key: "collection", label: "Coleção", w: 100, type: "nat", stick: true },
-    { key: "source", label: "Fonte", w: 140, type: "txt" },
+    { key: "catalogNumber", label: "Nº catálogo", w: 130, type: "nat" },
+    { key: "typeStatus", label: "Status de tipo", w: 130, type: "txt", norm: "lista", opcoes: TYPE_STATUSES, list: "dl-type-status" },
+    { key: "source", label: "Fonte", w: 130, type: "txt" },
     { key: "currentId", label: "ID atual", w: 210, type: "txt" },
     { key: "host", label: "Hospedeiro", w: 165, type: "txt" },
     { key: "hostGroup", label: "Grupo do hospedeiro", w: 175, type: "txt", norm: "hostgroup", list: "dl-grupo" },
@@ -275,12 +529,17 @@ const GRID_COLS = {
     { key: "collDate", label: "Data de coleta", w: 120, type: "txt" },
     { key: "determiner", label: "Determinador", w: 150, type: "txt" },
     { key: "detDate", label: "Data de determinação", w: 130, type: "txt" },
+    { key: "loanReturnDate", label: "Devol. empréstimo", w: 125, type: "date", norm: "date" },
+    { key: "loanReturned", label: "Devolvido", w: 86, type: "txt", simOnly: true, list: "dl-sim" },
+    { key: "museomicsStatus", label: "Museômica", w: 120, type: "txt", norm: "lista", opcoes: MUSEOMICS_STATUS, list: "dl-museomics" },
+    { key: "genbank", label: "GenBank", w: 185, type: "txt" },
+    { key: "photos", label: "Fotos (Drive)", w: 170, type: "txt" },
     { key: "notes", label: "Notas", w: 260, type: "txt" },
   ],
 };
 
 function gridColsVisiveis() {
-  const todas = GRID_COLS[collSub];
+  const todas = GRID_COLS[collSub] || GRID_COLS.mine;
   if (collSub !== "mine" || gridGrupo === "todas") return todas;
   if (gridGrupo === "lab") return todas.filter(c => ["code", "currentId", "host"].includes(c.key) || c.lab);
   if (gridGrupo === "etq") return todas.filter(c => ["code", "currentId", "date", "locality", "lat", "lon"].includes(c.key) || c.etq);
@@ -313,36 +572,97 @@ function collHeader(cols, sort) {
 }
 
 /* ================= qualidade dos dados ================= */
+const isCultureValidated = cu =>
+  cu && (cu.validationStatus === "confirmado" || cu.matchesSource === "confirmado" || cu.validation === "confirmado");
+const isCulturePureOrDeposited = cu =>
+  cu && (cu.phase === "Pura / mantida" || cu.phase === "Depositada");
+
+function unvalidatedCulturesAudit() {
+  const cults = (state.cultures || []).filter(Boolean);
+  const validatedCollIds = new Set(cults.filter(cu => cu.collectionId && isCultureValidated(cu)).map(cu => cu.collectionId));
+  const unvalCults = cults.filter(cu => isCulturePureOrDeposited(cu) && !isCultureValidated(cu));
+  const unvalCultCollIds = new Set(unvalCults.map(cu => cu.collectionId).filter(Boolean));
+  const unvalSpecimens = state.collections.filter(
+    c => c && c.culture === "isolada" && !validatedCollIds.has(c.id) && !unvalCultCollIds.has(c.id),
+  );
+  const allFlaggedCollIds = new Set([
+    ...unvalSpecimens.map(c => c.id),
+    ...[...unvalCultCollIds].filter(id => Boolean(collectionById(id))),
+  ]);
+  return {
+    total: unvalCults.length + unvalSpecimens.length,
+    unvalCults,
+    unvalSpecimens,
+    allFlaggedCollIds,
+  };
+}
+
 const VERIFICACOES = [
-  { id: "dup", nivel: "erro", rotulo: "Código de coleta repetido", fn: (c, d) => d.has(normTxt(c.code)) },
-  { id: "semcod", nivel: "erro", rotulo: "Sem código de coleta", fn: c => !String(c.code || "").trim() },
+  { id: "dup", scope: "mine", nivel: "erro", rotulo: "Código de coleta repetido", fn: (c, d) => d.has(normTxt(c.code)) },
+  { id: "semcod", scope: "mine", nivel: "erro", rotulo: "Sem código de coleta", fn: c => !String(c.code || "").trim() },
   {
-    id: "coordfora", nivel: "erro", rotulo: "Coordenada inválida ou fora da Amazônia",
+    id: "coordfora", scope: "mine", nivel: "erro", rotulo: "Coordenada inválida ou fora da Amazônia",
     fn: c => (numOk(c.lat) || numOk(c.lon) || String(c.lat || c.lon || "").trim())
       && (!numOk(c.lat) || !numOk(c.lon) || +c.lat < -19 || +c.lat > 6 || +c.lon < -80 || +c.lon > -43),
   },
-  { id: "datafut", nivel: "erro", rotulo: "Data no futuro", fn: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date || "") && c.date > hojeLocal() },
-  { id: "datainv", nivel: "erro", rotulo: "Data em formato não reconhecido", fn: c => String(c.date || "").trim() && !/^\d{4}-\d{2}-\d{2}$/.test(c.date) },
-  { id: "grupofora", nivel: "aviso", rotulo: "Grupo do hospedeiro fora da lista (veio de planilha)", fn: c => c.hostGroup && !HOST_FLAT.includes(c.hostGroup) },
-  { id: "semgrupo", nivel: "aviso", rotulo: "Hospedeiro sem grupo", fn: c => String(c.host || "").trim() && !String(c.hostGroup || "").trim() },
-  { id: "idsemhost", nivel: "aviso", rotulo: "Com identificação, mas sem hospedeiro", fn: c => String(c.currentId || "").trim() && !String(c.host || "").trim() },
-  { id: "semdata", nivel: "aviso", rotulo: "Sem data de coleta", fn: c => !String(c.date || "").trim() },
-  { id: "semprec", nivel: "aviso", rotulo: "Coordenada sem precisão do GPS", fn: c => numOk(c.lat) && numOk(c.lon) && !String(c.gpsAcc || "").trim() },
-  { id: "fotosemlink", nivel: "aviso", rotulo: "Fotografada, sem link direto da pasta no Drive", fn: c => c.photographed === "sim" && !String(c.photos || "").trim() },
+  { id: "datafut", scope: "mine", nivel: "erro", rotulo: "Data no futuro", fn: c => /^\d{4}-\d{2}-\d{2}$/.test(c.date || "") && c.date > hojeLocal() },
+  { id: "datainv", scope: "mine", nivel: "erro", rotulo: "Data em formato não reconhecido", fn: c => String(c.date || "").trim() && !/^\d{4}-\d{2}-\d{2}$/.test(c.date) },
+  { id: "grupofora", scope: "mine", nivel: "aviso", rotulo: "Grupo do hospedeiro fora da lista (veio de planilha)", fn: c => c.hostGroup && !HOST_FLAT.includes(c.hostGroup) },
+  { id: "semgrupo", scope: "mine", nivel: "aviso", rotulo: "Hospedeiro sem grupo", fn: c => String(c.host || "").trim() && !String(c.hostGroup || "").trim() },
+  { id: "idsemhost", scope: "mine", nivel: "aviso", rotulo: "Com identificação, mas sem hospedeiro", fn: c => String(c.currentId || "").trim() && !String(c.host || "").trim() },
+  { id: "semdata", scope: "mine", nivel: "aviso", rotulo: "Sem data de coleta", fn: c => !String(c.date || "").trim() },
+  { id: "semprec", scope: "mine", nivel: "aviso", rotulo: "Coordenada sem precisão do GPS", fn: c => numOk(c.lat) && numOk(c.lon) && !String(c.gpsAcc || "").trim() },
+  { id: "fotosemlink", scope: "mine", nivel: "aviso", rotulo: "Fotografada, sem link direto da pasta no Drive", fn: c => c.photographed === "sim" && !String(c.photos || "").trim() },
+  {
+    id: "sembackup", scope: "mine", nivel: "aviso",
+    rotulo: "Hemiptera sem backup molecular (nem sílica nem CTAB)",
+    fn: c => ehHemiptera(c) && c.silica !== "sim" && c.ctab !== "sim",
+  },
+  {
+    id: "subsemprof", scope: "mine", nivel: "aviso",
+    rotulo: "Coleta subterrânea sem profundidade (cm)",
+    fn: c => c.surveyMode === "Solo/subterrâneo (ninfa)" && !String(c.emergenceDepthCm ?? "").trim(),
+  },
+  {
+    id: "cultsemval", scope: "cult", nivel: "aviso",
+    rotulo: "Cultura isolada sem validação por sequência",
+    countFn: () => unvalidatedCulturesAudit().total,
+    filterFn: () => {
+      const { allFlaggedCollIds } = unvalidatedCulturesAudit();
+      return c => allFlaggedCollIds.has(c.id);
+    },
+  },
+  {
+    id: "emprestimo", scope: "ext", nivel: "aviso",
+    rotulo: "Empréstimo de herbário próximo do vencimento / atrasado",
+    nivelFn: () => (dueHerbariumLoans(30).some(l => l.isOverdue) ? "erro" : "aviso"),
+    countFn: () => dueHerbariumLoans(30).length,
+    filterFn: () => {
+      const ids = new Set(dueHerbariumLoans(30).map(l => l.id));
+      return s => ids.has(s.id);
+    },
+  },
 ];
 
 function filtroQualidade() {
-  if (!collFiltro || collSub !== "mine") return null;
+  if (!collFiltro) return null;
+  const expectedSub = collFiltro.scope || "mine";
+  if (collSub !== expectedSub) return null;
   if (collFiltro.fn) return collFiltro.fn;
   const v = VERIFICACOES.find(x => x.id === collFiltro.id);
   if (!v) return null;
+  if (v.filterFn) return v.filterFn();
   const d = codigosDuplicados();
   return c => v.fn(c, d);
 }
 
 function levantarProblemas() {
   const d = codigosDuplicados();
-  return VERIFICACOES.map(v => ({ ...v, n: state.collections.filter(c => v.fn(c, d)).length })).filter(v => v.n);
+  return VERIFICACOES.map(v => ({
+    ...v,
+    nivel: v.nivelFn ? v.nivelFn() : v.nivel,
+    n: v.countFn ? v.countFn() : state.collections.filter(c => v.fn(c, d)).length,
+  })).filter(v => v.n);
 }
 
 function atualizarBotaoQualidade() {
@@ -361,8 +681,80 @@ function abrirQualidade() {
         <span class="qual-nivel ${v.nivel}">${v.nivel === "erro" ? "erro" : "aviso"}</span>
         <span class="qual-rot">${esc(v.rotulo)}</span>
         <span class="qual-n">${v.n} ${v.n === 1 ? "registro" : "registros"} →</span></button>`).join("")
-    : `<div class="empty">Nenhum problema encontrado nas coletas. 🎉</div>`;
+    : `<div class="empty">Nenhum problema encontrado nas coletas, culturas e empréstimos. 🎉</div>`;
   $("#qual-modal").showModal();
+}
+
+/* ================= cola de primers de bancada ================= */
+
+function copyTextSafe(txt, msgOk) {
+  const fallback = () => { toast("Não foi possível copiar automaticamente."); };
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(txt).then(() => toast(msgOk)).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
+function openPrimersModal() {
+  const modal = $("#modal");
+  const saveBtn = $("#modal-save");
+  const cancelBtn = $("#modal-cancel");
+  const restore = () => {
+    if (saveBtn) saveBtn.style.display = "";
+    if (cancelBtn) cancelBtn.textContent = "Cancelar";
+    modal?.classList.remove("wide");
+  };
+  openModal({
+    title: "Primers — Ophiocordyceps (5 loci)",
+    fields: [],
+    onSave: () => "noop",
+    onOpen: wrap => {
+      if (saveBtn) saveBtn.style.display = "none";
+      if (cancelBtn) cancelBtn.textContent = "Fechar";
+      modal?.classList.add("wide");
+      modal?.addEventListener("close", restore, { once: true });
+      const box = document.createElement("div");
+      box.style.display = "grid";
+      box.style.gap = "12px";
+      box.innerHTML = `
+        <div class="imp-note">
+          Cola de bancada para PCR/Sanger (Dataset 1 — filogenia multilocus de <i>Ophiocordycipitaceae</i>).
+        </div>
+        <div class="tblwrap">
+          <table class="tbl primer-table">
+            <thead>
+              <tr><th>Locus</th><th>Primers (F / R)</th><th>Referência</th><th>Notas</th><th></th></tr>
+            </thead>
+            <tbody>
+              ${PRIMERS_OPHIO.map((p, i) => `<tr>
+                <td style="font-weight:650; white-space:nowrap;">${esc(p.locus)}</td>
+                <td style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap;">${esc(p.primers)}</td>
+                <td style="font-size:12.5px;">${esc(p.ref)}</td>
+                <td style="font-size:12.5px; color:var(--ink-2);">${esc(p.notes)}</td>
+                <td><button type="button" class="btn ghost sm" data-copy-primer="${i}">Copiar</button></td>
+              </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button type="button" class="btn ghost sm" data-copy-all-primers>Copiar todos os 5 pares</button>
+        </div>`;
+      box.addEventListener("click", ev => {
+        const one = ev.target.closest("[data-copy-primer]");
+        if (one) {
+          const p = PRIMERS_OPHIO[Number(one.dataset.copyPrimer)];
+          if (p) copyTextSafe(`${p.locus}: ${p.primers} (${p.ref})`, `Copiado: ${p.primers}`);
+          return;
+        }
+        if (ev.target.closest("[data-copy-all-primers]")) {
+          const all = PRIMERS_OPHIO.map(p => `${p.locus}\t${p.primers}\t${p.ref}`).join("\n");
+          copyTextSafe(all, "Tabela de primers copiada.");
+        }
+      });
+      wrap.appendChild(box);
+    },
+  });
 }
 
 /* ================= desfazer =================
@@ -402,6 +794,7 @@ export function undo() {
 /* ================= filtragem e alvos de exportação ================= */
 
 function collFiltradas({ incluirNovos = false } = {}) {
+  if (collSub === "cult") return [];
   const mine = collSub === "mine";
   const base = mine ? state.collections : state.samples;
   const q = collQuery.trim();
@@ -415,6 +808,7 @@ function collFiltradas({ incluirNovos = false } = {}) {
 }
 
 function matAlvos() {
+  if (collSub === "cult") return [];
   if (collView === "planilha" && gridSel.size) {
     const sel = gridSelecionados();
     if (sel.length) return sel;
@@ -456,8 +850,12 @@ function renderGrid(rows, cols, sort, cap) {
   }).join("");
 
   const celula = (rec, c, i, j, novo) => {
-    const dup = c.key === "code" && dups.has(normTxt(rec.code));
     const estilo = c.stick ? `min-width:${c.w}px; left:${LARG_1A_COL}px` : `min-width:${c.w}px`;
+    if (c.readonly) {
+      const html = novo ? "" : (c.key === "_cophylo" ? renderCophyloCell(rec) : "");
+      return `<td data-readonly-key="${c.key}" style="${estilo}; padding:4px 8px; vertical-align:middle;">${html}</td>`;
+    }
+    const dup = c.key === "code" && dups.has(normTxt(rec.code));
     const val = c.key === "site" && !rec.site && rec.siteId ? (siteById(rec.siteId)?.name || "") : (rec[c.key] ?? "");
     return `<td class="${c.stick ? "stick" : ""}" style="${estilo}"><input value="${esc(val)}"
       data-r="${i}" data-c="${j}" data-key="${c.key}" ${novo ? 'data-new="1"' : ""} ${c.list ? `list="${c.list}"` : ""}
@@ -475,8 +873,12 @@ function renderGrid(rows, cols, sort, cap) {
 
   const podeDesfazer = undoStack.length > 0;
   $("#coll-grid").innerHTML =
-    dl("dl-grupo", HOST_FLAT) + dl("dl-tipo", COLL_TYPES) + dl("dl-simnao", ["sim", "nao"])
-    + dl("dl-sites", state.sites.map(x => x.name)) + dl("dl-cultura", LAB_CULTURA) + dl("dl-dna", LAB_DNA) + dl("dl-locus", LAB_LOCUS) + dl("dl-genoma", LAB_GENOMA)
+    dl("dl-grupo", HOST_FLAT) + dl("dl-tipo", COLL_TYPES) + dl("dl-simnao", ["sim", "nao"]) + dl("dl-sim", ["sim"])
+    + dl("dl-sites", state.sites.map(x => x.name))
+    + dl("dl-survey", SURVEY_MODES) + dl("dl-morph", MORPH_STAGES)
+    + dl("dl-cultura", LAB_CULTURA) + dl("dl-dna", LAB_DNA) + dl("dl-locus", LAB_LOCUS) + dl("dl-genoma", LAB_GENOMA)
+    + dl("dl-host-dna", HOST_DNA_STATUS) + dl("dl-host-seq", HOST_SEQ_STATUS)
+    + dl("dl-type-status", TYPE_STATUSES) + dl("dl-museomics", MUSEOMICS_STATUS)
     + (collSub === "mine" ? `<div class="grid-bar"><span class="gsel-n">Colunas:</span>
         <div class="seg seg-sm" id="grid-grupos">
           ${[["coleta", "Coleta"], ["lab", "Laboratório"], ["etq", "Etiqueta"], ["todas", "Todas"]].map(([v, r]) =>
@@ -517,24 +919,70 @@ function renderGrid(rows, cols, sort, cap) {
 
 export function renderColl() {
   listaDups = codigosDuplicados();
-  const q = collQuery.trim();
+  const isCult = collSub === "cult";
+  const mine = collSub === "mine";
+
   document.querySelectorAll("#coll-seg button").forEach(b => b.classList.toggle("active", b.dataset.sub === collSub));
-  $("#coll-seg [data-sub=mine]").textContent = `Minhas coletas (${state.collections.length})`;
-  $("#coll-seg [data-sub=ext]").textContent = `Amostras em coleções (${state.samples.length})`;
-  $("#btn-add-coll").textContent = collSub === "mine" ? "+ Nova coleta" : "+ Nova amostra";
+  const btnMine = $("#coll-seg [data-sub=mine]");
+  const btnCult = $("#coll-seg [data-sub=cult]");
+  const btnExt = $("#coll-seg [data-sub=ext]");
+  if (btnMine) btnMine.textContent = `Minhas coletas (${state.collections.length})`;
+  if (btnCult) btnCult.textContent = `Culturas (BOD) (${(state.cultures || []).length})`;
+  if (btnExt) btnExt.textContent = `Amostras em coleções (${state.samples.length})`;
+
+  const setHidden = (sel, hide) => {
+    const el = $(sel);
+    if (el) el.hidden = hide;
+  };
+  setHidden("#coll-view", isCult);
+  setHidden("#coll-search", isCult);
+  setHidden("#btn-coll-hemi", isCult);
+  setHidden("#btn-qual", isCult);
+  setHidden("#btn-add-coll", isCult);
+  setHidden("#btn-imp-coll", isCult);
+  setHidden("#btn-mat", isCult);
+  setHidden("#btn-etq", isCult);
+  setHidden("#btn-csv-coll", isCult);
+  setHidden("#btn-dwc", isCult);
+  setHidden("#btn-add-cult", !isCult);
+  setHidden("#coll-cultures", !isCult);
+
+  const tableCard = $("#coll-table")?.closest(".card");
+  if (tableCard) tableCard.hidden = isCult;
+
+  const hintEl = $("#coll-hint");
+  if (hintEl) {
+    hintEl.textContent = isCult
+      ? "Culturas vivas e checagens semanais na BOD 25 °C (protocolo de 12 semanas)."
+      : mine
+        ? "Clique numa linha para ver/editar todos os campos."
+        : "Espécimes examinados ou emprestados de herbários (FLOR, IAN, K, C, CBS…).";
+  }
+
+  if (isCult) {
+    setHidden("#coll-filtro", true);
+    const cultEl = $("#coll-cultures");
+    if (cultEl) renderCultures(cultEl);
+    return;
+  }
+
+  const q = collQuery.trim();
+  const btnAdd = $("#btn-add-coll");
+  if (btnAdd) btnAdd.textContent = mine ? "+ Nova coleta" : "+ Nova amostra";
   const btnHemi = $("#btn-coll-hemi");
   if (btnHemi) btnHemi.setAttribute("aria-pressed", String(collSoHemiptera));
   const t = $("#coll-table"), empty = $("#coll-empty");
   const CAP = 400; // desenha no máximo 400 linhas por vez: mantém a tela leve com milhares de registros
-  const mine = collSub === "mine";
   const cols = COLL_COLS[collSub], sort = collSort[collSub];
   const base = mine ? state.collections : state.samples;
   const colsOrdem = collView === "planilha" ? GRID_COLS[collSub] : cols;
   const fq = filtroQualidade();
   const rows = sortColl(collFiltradas({ incluirNovos: true }), colsOrdem, sort);
   const chip = $("#coll-filtro");
-  chip.hidden = !fq;
-  if (fq) chip.innerHTML = `Mostrando só: <b>${esc(collFiltro.rotulo)}</b> <button type="button" data-limpar-filtro aria-label="Remover filtro">✕ remover filtro</button>`;
+  if (chip) {
+    chip.hidden = !fq;
+    if (fq) chip.innerHTML = `Mostrando só: <b>${esc(collFiltro.rotulo)}</b> <button type="button" data-limpar-filtro aria-label="Remover filtro">✕ remover filtro</button>`;
+  }
   atualizarBotaoQualidade();
   document.querySelectorAll("#coll-view button").forEach(x => x.classList.toggle("active", x.dataset.view === collView));
 
@@ -564,13 +1012,13 @@ export function renderColl() {
 
 /* ================= edição de célula e ações da planilha ================= */
 
-const gridCols = () => GRID_COLS[collSub];
+const gridCols = () => GRID_COLS[collSub] || GRID_COLS.mine;
 
 function gridCommit(input) {
   const col = gridCols().find(c => c.key === input.dataset.key);
-  if (!col) return;
+  if (!col || col.readonly) return;
   const digitado = input.value.trim();
-  const novo = normCell(col, input.value, state.sites.map(x => x.name));
+  const novo = normGridCell(col, input.value);
   const piscar = () => {
     if (!novo || novo === digitado) return;
     input.title = `Ajustado de “${digitado}”`;
@@ -596,7 +1044,8 @@ function gridCommit(input) {
     return;
   }
 
-  const rec = gridRec(input.closest("tr")?.dataset.id);
+  const tr = input.closest("tr");
+  const rec = gridRec(tr?.dataset.id);
   if (!rec) return;
   if ((rec[col.key] ?? "") === novo) { piscar(); return; } // nada mudou: não sincroniza à toa
   const antes = { ...rec };
@@ -604,9 +1053,13 @@ function gridCommit(input) {
   if (col.key === "site") syncSiteId(rec);
   let extra = "";
   if (col.key === "host" && preencherGrupoAprendido(rec)) {
-    const celGrupo = input.closest("tr").querySelector('input[data-key="hostGroup"]');
+    const celGrupo = tr.querySelector('input[data-key="hostGroup"]');
     if (celGrupo) celGrupo.value = rec.hostGroup;
     extra = ` (grupo: ${rec.hostGroup})`;
+  }
+  if (collSub === "mine" && (col.key === "genome" || col.key === "hostSeq" || col.key === "hostDna")) {
+    const cophyloTd = tr?.querySelector('td[data-readonly-key="_cophylo"]');
+    if (cophyloTd) cophyloTd.innerHTML = renderCophyloCell(rec);
   }
   pushUndo(`${col.label} de ${rec.code || rec.collection || "registro"}${extra}`, gridLista(), [{ id: rec.id, before: antes }]);
   if (col.key === "code") {
@@ -642,7 +1095,7 @@ function gridExcluir() {
 function gridPreencher() {
   const alvos = gridSelecionados();
   if (!alvos.length) return;
-  const cols = GRID_COLS[collSub].filter(c => !c.stick);
+  const cols = (GRID_COLS[collSub] || GRID_COLS.mine).filter(c => !c.stick && !c.readonly);
   openModal({
     title: `Preencher coluna em ${alvos.length} ${alvos.length === 1 ? "linha" : "linhas"}`,
     fields: [
@@ -659,7 +1112,7 @@ function gridPreencher() {
     saveViews: ["coll", "dash", "mapa", "trip"],
     onSave: d => {
       const col = cols.find(c => c.key === d.col);
-      const valor = normCell(col, d.value, state.sites.map(x => x.name));
+      const valor = normGridCell(col, d.value);
       const sobrescrever = d.overwrite === "sim";
       const mudar = alvos.filter(r => (sobrescrever || !String(r[col.key] ?? "").trim()) && (r[col.key] ?? "") !== valor);
       if (!mudar.length) { toast("Nada mudou — todas as linhas já tinham valor nessa coluna."); return "noop"; }
@@ -678,7 +1131,90 @@ function gridPreencher() {
 
 /* ================= criação / edição por modal ================= */
 
-const sampleTemDados = d => !!(String(d.collection || "").trim() || String(d.currentId || "").trim() || String(d.source || "").trim() || String(d.locality || "").trim());
+const sampleTemDados = d => !!(
+  String(d.collection || "").trim()
+  || String(d.catalogNumber || "").trim()
+  || String(d.currentId || "").trim()
+  || String(d.source || "").trim()
+  || String(d.locality || "").trim()
+);
+
+function openNewCollectionModal({ forceCampo = false } = {}) {
+  const campo = forceCampo || modoCampo();
+  const last = loadLastField();
+  const hasLast = hasLastFieldValues(last);
+  const resolvedLastSite = last.site || (last.siteId ? (siteById(last.siteId)?.name || "") : "");
+  const usarUltimo = campo && last.repeat && hasLast;
+  const initialValues = usarUltimo
+    ? {
+        date: last.date || hojeLocal(),
+        locality: last.locality,
+        site: resolvedLastSite,
+        tripId: last.tripId,
+        surveyMode: last.surveyMode,
+      }
+    : {};
+
+  openModal({
+    title: campo ? "Nova coleta · modo campo" : "Nova coleta",
+    fields: collFields({ campo }),
+    values: initialValues,
+    onAction: makeModalAction(null),
+    dirtyLists: ["collections"],
+    saveViews: ["coll", "dash", "mapa", "trip"],
+    onOpen: wrap => {
+      wireTripPrefill(wrap);
+      if (campo || hasLast) {
+        const resumo = [last.locality || resolvedLastSite, last.date].filter(Boolean).join(" · ");
+        const checked = campo ? last.repeat : false;
+        const bar = document.createElement("label");
+        bar.className = "checkline";
+        bar.style.cssText = "padding:7px 10px; border:1px solid var(--border); border-radius:8px; background:var(--page);";
+        bar.innerHTML = `<input type="checkbox" id="field-repeat-toggle" ${checked ? "checked" : ""}>`
+          + `<span><b>Repetir última localidade/sítio/data</b>${resumo ? ` <span class="coords">(${esc(resumo)})</span>` : ""}</span>`;
+        wrap.prepend(bar);
+        const cb = bar.querySelector("#field-repeat-toggle");
+        cb?.addEventListener("change", () => {
+          if (campo) saveLastField({ repeat: cb.checked });
+          const setVal = (name, v) => {
+            const el = wrap.querySelector(`[name="${name}"]`);
+            if (!el) return;
+            if (el.tagName === "SELECT" && v && ![...el.options].some(o => o.value === v)) return;
+            el.value = v;
+          };
+          if (cb.checked && hasLast) {
+            setVal("date", last.date || hojeLocal());
+            setVal("locality", last.locality);
+            setVal("site", resolvedLastSite);
+            setVal("tripId", last.tripId);
+            setVal("surveyMode", last.surveyMode);
+          } else if (!cb.checked) {
+            setVal("date", hojeLocal());
+            setVal("locality", "");
+            setVal("site", "");
+            setVal("tripId", "");
+            setVal("surveyMode", "");
+          }
+        });
+      }
+      if (campo) startModalGPS(); // no notebook a posição seria a de casa: não captura sozinho
+    },
+    onSave: d => {
+      const rec = { id: uid(), ...normalizeMineRecord(d) };
+      preencherGrupoAprendido(rec);
+      state.collections.push(rec);
+      saveLastField({
+        date: rec.date || "",
+        locality: rec.locality || "",
+        site: rec.site || "",
+        siteId: rec.siteId || "",
+        tripId: rec.tripId || "",
+        surveyMode: rec.surveyMode || "",
+      });
+      pushUndo("Nova coleta " + (rec.code || ""), "collections", [{ id: rec.id, before: null }]);
+    },
+  });
+}
 
 /* Abre a janela completa de um registro. Ao salvar, procura o registro pelo id
  * (a sincronização pode ter trocado o objeto enquanto a janela estava aberta). */
@@ -693,20 +1229,35 @@ export function openRecord(kind, id) {
     : rec;
   openModal({
     title: mine ? "Editar coleta " + (rec.code || "") : "Editar amostra",
-    fields: mine ? collFields() : sampleFields(),
+    fields: mine ? collFields({ editId: id }) : sampleFields(),
     values: initialValues,
-    onAction: gpsAction,
+    onAction: makeModalAction(mine ? id : null),
     dirtyLists: [lista],
     saveViews: ["coll", "dash", "mapa", "trip"],
+    onOpen: wrap => {
+      if (!mine) return;
+      wireTripPrefill(wrap);
+      const cults = culturesForCollection(id);
+      const isoStatus = wrap.querySelector('[data-status="isolate"]');
+      if (isoStatus && cults.length) {
+        isoStatus.textContent = cults.map(c => c.inpaFungosCode || c.code).filter(Boolean).slice(0, 3).join(", ")
+          + (cults.length > 3 ? ` (+${cults.length - 3})` : "");
+      }
+      if (isCophylogenyReady(rec)) {
+        const banner = document.createElement("div");
+        banner.className = "callout good";
+        banner.innerHTML = "<b>Par cofilogenia ✓</b> — Genomas de fungo e hospedeiro prontos (Obj. 5).";
+        wrap.prepend(banner);
+      }
+    },
     onSave: d => {
       const alvo = atual();
       if (!alvo) return "noop";
       if (!mine && !sampleTemDados(d)) {
-        toast("Preencha ao menos a coleção, fonte, ID atual ou localidade da amostra.");
+        toast("Preencha ao menos a coleção, catálogo, fonte, ID atual ou localidade da amostra.");
         return false;
       }
-      const dados = normRecordCoords(d, mine);
-      if (mine) syncSiteId(dados);
+      const dados = mine ? normalizeMineRecord(d) : normalizeSampleRecord(d);
       const antes = { ...alvo };
       Object.assign(alvo, dados);
       pushUndo(mine ? "Edição de " + (alvo.code || "coleta") : "Edição de amostra", lista, [{ id, before: antes }]);
@@ -720,17 +1271,17 @@ export function openRecord(kind, id) {
   });
 }
 
-/* ================= helpers externos (atalho PWA e filtro vindo do mapa) ================= */
+/* ================= helpers externos (atalho PWA e filtro vindo do mapa/painel) ================= */
 
 export function setCollSub(sub) {
-  collSub = sub === "ext" ? "ext" : "mine";
+  collSub = (sub === "ext" || sub === "cult") ? sub : "mine";
   gridSel.clear();
   gridAncora = null;
 }
 
-export function setCollFilter(filtro, { view } = {}) {
+export function setCollFilter(filtro, { view, sub } = {}) {
   collFiltro = filtro;
-  collSub = "mine";
+  collSub = sub === "ext" || filtro?.scope === "ext" ? "ext" : "mine";
   gridSel.clear();
   gridAncora = null;
   collQuery = "";
@@ -761,10 +1312,8 @@ export function initColl() {
 
   $("#coll-seg")?.addEventListener("click", e => {
     const b = e.target.closest("button");
-    if (!b) return;
-    collSub = b.dataset.sub;
-    gridSel.clear();
-    gridAncora = null;
+    if (!b || !b.dataset.sub) return;
+    setCollSub(b.dataset.sub);
     renderColl();
   });
 
@@ -799,6 +1348,11 @@ export function initColl() {
       if (sort.key === key) sort.dir = sort.dir === "asc" ? "desc" : "asc";
       else { sort.key = key; sort.dir = key === "date" ? "desc" : "asc"; }
       renderColl();
+      return;
+    }
+    const isoBtn = e.target.closest("[data-isolate]");
+    if (isoBtn) {
+      openCultureEditor(null, { collectionId: isoBtn.dataset.isolate });
       return;
     }
     if (e.target.closest("a")) return; // link de fotos: deixa abrir sem entrar na edição
@@ -889,6 +1443,7 @@ export function initColl() {
   document.addEventListener("keydown", e => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
     if (!$("#view-coll")?.classList.contains("active")) return;
+    if (collSub === "cult") return;
     if (document.querySelector("dialog[open]") || !undoStack.length) return;
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
@@ -903,34 +1458,20 @@ export function initColl() {
 
   $("#btn-add-coll")?.addEventListener("click", () => {
     if (collSub === "mine") {
-      const campo = modoCampo();
-      openModal({
-        title: campo ? "Nova coleta · modo campo" : "Nova coleta",
-        fields: collFields({ campo }),
-        onAction: gpsAction,
-        dirtyLists: ["collections"],
-        saveViews: ["coll", "dash", "mapa", "trip"],
-        onOpen: () => { if (campo) capturarGPS(); }, // no notebook a posição seria a de casa: não captura sozinho
-        onSave: d => {
-          const rec = { id: uid(), ...syncSiteId(normRecordCoords(d, true)) };
-          preencherGrupoAprendido(rec);
-          state.collections.push(rec);
-          pushUndo("Nova coleta " + (rec.code || ""), "collections", [{ id: rec.id, before: null }]);
-        },
-      });
-    } else {
+      openNewCollectionModal();
+    } else if (collSub === "ext") {
       openModal({
         title: "Nova amostra de coleção",
         fields: sampleFields(),
-        onAction: gpsAction,
+        onAction: makeModalAction(null),
         dirtyLists: ["samples"],
         saveViews: ["coll", "dash"],
         onSave: d => {
           if (!sampleTemDados(d)) {
-            toast("Preencha ao menos a coleção, fonte, ID atual ou localidade da amostra.");
+            toast("Preencha ao menos a coleção, catálogo, fonte, ID atual ou localidade da amostra.");
             return false;
           }
-          const rec = { id: uid(), ...normRecordCoords(d, false) };
+          const rec = { id: uid(), ...normalizeSampleRecord(d) };
           state.samples.push(rec);
           pushUndo("Nova amostra " + (rec.collection || ""), "samples", [{ id: rec.id, before: null }]);
         },
@@ -938,14 +1479,28 @@ export function initColl() {
     }
   });
 
-  $("#btn-imp-coll")?.addEventListener("click", () => openImportModal(collSub));
-  $("#btn-csv-coll")?.addEventListener("click", () => exportarCSV({ regs: matAlvos(), mine: collSub === "mine" }));
-  $("#btn-dwc")?.addEventListener("click", () => exportarDarwinCore({ regs: matAlvos(), mine: collSub === "mine" }));
+  $("#btn-add-cult")?.addEventListener("click", () => openCultureEditor(null));
+  $("#btn-primers")?.addEventListener("click", openPrimersModal);
+
+  $("#btn-imp-coll")?.addEventListener("click", () => {
+    if (collSub === "cult") return;
+    openImportModal(collSub);
+  });
+  $("#btn-csv-coll")?.addEventListener("click", () => {
+    if (collSub === "cult") return;
+    exportarCSV({ regs: matAlvos(), mine: collSub === "mine" });
+  });
+  $("#btn-dwc")?.addEventListener("click", () => {
+    if (collSub === "cult") return;
+    exportarDarwinCore({ regs: matAlvos(), mine: collSub === "mine" });
+  });
   $("#btn-mat")?.addEventListener("click", () => {
+    if (collSub === "cult") return;
     const regs = matAlvos();
     abrirMaterial({ regs, mine: collSub === "mine", rotulo: matAlvosRotulo(false, regs.length) });
   });
   $("#btn-etq")?.addEventListener("click", () => {
+    if (collSub === "cult") return;
     const regs = matAlvos();
     abrirEtiquetas({ regs, mine: collSub === "mine", rotulo: matAlvosRotulo(true, regs.length) });
   });
@@ -956,9 +1511,63 @@ export function initColl() {
     const id = e.target.closest("[data-qual]")?.dataset.qual;
     if (!id) return;
     const v = VERIFICACOES.find(x => x.id === id);
-    setCollFilter({ id, rotulo: v.rotulo }, { view: "planilha" });
+    if (!v) return;
     $("#qual-modal").close();
+    if (v.id === "cultsemval") {
+      const { unvalCults } = unvalidatedCulturesAudit();
+      if (unvalCults.length > 0) {
+        setCollSub("cult");
+        switchView("coll");
+        renderColl();
+        return;
+      }
+      setCollFilter({ id, rotulo: v.rotulo, scope: "mine" }, { view: "planilha", sub: "mine" });
+      switchView("coll");
+      renderColl();
+      return;
+    }
+    const targetSub = v.scope === "ext" ? "ext" : "mine";
+    setCollFilter({ id, rotulo: v.rotulo, scope: targetSub }, { view: "planilha", sub: targetSub });
     switchView("coll");
     renderColl();
+  });
+
+  window.addEventListener("phd:coll-sub", e => {
+    const detail = e?.detail;
+    const sub = typeof detail === "string" ? detail : detail?.sub;
+    if (sub === "mine" || sub === "cult" || sub === "ext") {
+      setCollSub(sub);
+    }
+    if (detail && typeof detail === "object") {
+      if (collSub === "cult" && typeof detail.filter === "string") {
+        lsSet(PREF_CULT_FILTER, detail.filter);
+      } else if ((collSub === "mine" || collSub === "ext") && detail.filter && typeof detail.filter === "object") {
+        setCollFilter(detail.filter, { view: detail.view, sub: collSub });
+      }
+      if (detail.hemiOnly === true || detail.hemiOnly === false) {
+        collSoHemiptera = detail.hemiOnly;
+        lsSet(PREF_COLL_HEMI, collSoHemiptera ? "1" : "0");
+      }
+    }
+    markDirty("coll");
+    renderColl();
+    if (detail && typeof detail === "object") {
+      if (collSub === "cult" && typeof detail.filter === "string" && /^[a-z0-9_-]+$/i.test(detail.filter)) {
+        const filterBtn = $("#coll-cultures")?.querySelector(`[data-cult-filter="${detail.filter}"]`);
+        if (filterBtn && typeof filterBtn.click === "function") filterBtn.click();
+      }
+      if (collSub === "cult" && (detail.checkId || detail.cultureCheckId)) {
+        openCultureCheckModal(detail.checkId || detail.cultureCheckId);
+      } else if ((collSub === "mine" || collSub === "ext") && (detail.openId || (detail.kind === "sample" && detail.id))) {
+        openRecord(collSub, detail.openId || detail.id);
+      }
+    }
+  });
+
+  window.addEventListener("phd:quick-capture", () => {
+    setCollSub("mine");
+    switchView("coll");
+    renderColl();
+    openNewCollectionModal({ forceCampo: true });
   });
 }
