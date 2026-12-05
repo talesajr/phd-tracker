@@ -171,12 +171,27 @@
   <!-- ============ MANUSCRITOS ============ -->
   <section class="view" id="view-manu">
     <div class="view-head">
-      <h2>Manuscritos</h2>
-      <span class="hint">Arraste a barra para atualizar o progresso; o estágio salva automaticamente.</span>
+      <h2>Manuscritos e taxonomia</h2>
+      <span class="hint" id="manu-hint">Arraste a barra para atualizar o progresso; o estágio salva automaticamente.</span>
       <div class="grow"></div>
+      <button class="btn ghost sm" id="btn-imagej" title="Converter Results.csv do ImageJ2 em medidas formatadas para artigos">📐 ImageJ2</button>
+      <button class="btn ghost sm" id="btn-load-ms" title="Carregar estrutura dos 3 manuscritos do projeto">Carregar MS 1–3</button>
+      <button class="btn primary sm" id="btn-add-taxon" hidden>+ Espécie candidata</button>
       <button class="btn primary sm" id="btn-add-manu">+ Manuscrito</button>
     </div>
-    <div class="grid cols-2" id="manu-cards"></div>
+    <div class="manu-bar">
+      <div class="seg" id="manu-seg">
+        <button data-sub="manu" class="active">Manuscritos</button>
+        <button data-sub="checklist">Checklist Global (40)</button>
+        <button data-sub="taxa">Táxons &amp; Delimitação</button>
+      </div>
+    </div>
+    <div id="manu-pane">
+      <div class="card fossil-box" id="manu-fossils" style="margin-bottom:14px;"></div>
+      <div class="grid cols-2" id="manu-cards"></div>
+    </div>
+    <div id="manu-checklist" hidden></div>
+    <div id="manu-taxa" hidden></div>
   </section>
 
   <!-- ============ MAPA ============ -->

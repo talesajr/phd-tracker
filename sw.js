@@ -1,6 +1,6 @@
 /* Service worker do PhD Tracker: deixa o app abrir sem internet (campo).
  * Só cuida dos arquivos do próprio site — chamadas ao Firebase/Supabase passam direto. */
-const CACHE = "phd-tracker-v10";
+const CACHE = "phd-tracker-v11";
 const SHELL = [
   "./",
   "./index.html",
@@ -21,6 +21,7 @@ const SHELL = [
   "./js/geo.js",
   "./js/gbif.js",
   "./js/export.js",
+  "./js/field-pdf.js",
   "./js/import.js",
   "./js/views/dash.js",
   "./js/views/cron.js",
@@ -28,6 +29,7 @@ const SHELL = [
   "./js/views/cultures.js",
   "./js/views/fund.js",
   "./js/views/manu.js",
+  "./js/views/taxonomy.js",
   "./js/views/dossier.js",
   "./js/views/trip.js",
   "./js/views/mapa.js",

@@ -1,35 +1,370 @@
-/* ================= aba: manuscritos ================= */
+/* ================= aba: manuscritos, checklist global e taxonomia integrativa ================= */
+import {
+  FOSSIL_CALIBRATIONS,
+  MANUSCRIPT_TEMPLATES,
+  OA_STRATEGIES,
+  evaluateTaxonReadiness,
+} from "../../data/checklist-helpers.js";
 import { STAGES } from "../config.js";
-import { esc, uid } from "../norm.js";
-import { save, state } from "../state.js";
-import { $, openModal, registerView, toast } from "../ui.js";
+import { esc, normTxt, uid } from "../norm.js";
+import {
+  collectionById,
+  cophylogenyStats,
+  culturesForCollection,
+  getSetting,
+  lsGet,
+  lsSet,
+  save,
+  setSetting,
+  state,
+} from "../state.js";
+import {
+  $,
+  markDirty,
+  openModal,
+  registerView,
+  renderDirty,
+  toast,
+} from "../ui.js";
+import {
+  getChecklistStats,
+  normalizeCulturesForReadiness,
+  normalizeTaxonForReadiness,
+  openImageJModal,
+  openTaxonEditor,
+  renderChecklist,
+  renderTaxa,
+} from "./taxonomy.js";
+
+const PREF_MANU_SUB = "phd-manu-sub";
+const VALID_SUBS = new Set(["manu", "checklist", "taxa"]);
+const OA_BY_ID = Object.fromEntries(OA_STRATEGIES.map(o => [o.id, o]));
+
+const SUB_HINTS = {
+  manu: "Arraste a barra para atualizar o progresso; o estágio salva automaticamente.",
+  checklist: "40 espécies descritas de Ophiocordyceps em Hemiptera (Apêndice 1). Clique numa linha para anotar tipo, GenBank e datasets.",
+  taxa: "Espécies candidatas (sp. nov.) e táxons focais — concordância integrativa, prontidão ICN/MycoBank e morfometria ImageJ2.",
+};
+
+let manuSub = (() => {
+  const saved = lsGet(PREF_MANU_SUB);
+  return VALID_SUBS.has(saved) ? saved : "manu";
+})();
+
+let fossilsOpen = true;
+
+export function setManuSub(sub) {
+  if (!VALID_SUBS.has(sub)) return;
+  manuSub = sub;
+  lsSet(PREF_MANU_SUB, sub);
+}
 
 export function manuFields() {
   return [
     { key: "title", label: "Título", required: true },
     { key: "period", label: "Período previsto", half: true },
     { key: "journals", label: "Periódicos-alvo", half: true },
+    {
+      key: "oaStrategy",
+      label: "Estratégia de Acesso Aberto (OA)",
+      type: "select",
+      half: true,
+      options: [["", "— (não definida)"], ...OA_STRATEGIES.map(o => [o.id, o.label])],
+    },
+    {
+      key: "templateKey",
+      label: "Vínculo com manuscrito do projeto (chips ao vivo)",
+      type: "select",
+      half: true,
+      options: [
+        ["", "— (detecção automática / personalizado)"],
+        ["ms1", "MS 1 · Taxonomia integrativa (Obj. 1–2)"],
+        ["ms2", "MS 2 · Origem, datação & biogeografia (Obj. 3–4)"],
+        ["ms3", "MS 3 · Cofilogenia & host switching (Obj. 3, 5)"],
+      ],
+    },
     { key: "notes", label: "Escopo / notas", type: "textarea" },
   ];
 }
 
-export function renderManu() {
+/* ================= Calibrações fósseis (Dataset 1 — Obj. 3) ================= */
+
+function getFossilCalibMap() {
+  const raw = getSetting("fossilCalib", {});
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+function countReadyFossils(map = getFossilCalibMap()) {
+  return FOSSIL_CALIBRATIONS.filter(fc => Boolean(map[fc.id])).length;
+}
+
+export function renderFossils() {
+  const box = $("#manu-fossils");
+  if (!box) return;
+  const map = getFossilCalibMap();
+  const done = countReadyFossils(map);
+  const total = FOSSIL_CALIBRATIONS.length;
+  const badgeCls = done === total ? "b-good" : "b-warn";
+
+  box.innerHTML = `
+    <details class="fossil-details" data-fossil-details ${fossilsOpen ? "open" : ""}>
+      <summary class="card-head" style="cursor:pointer; margin-bottom:${fossilsOpen ? "10px" : "0"}; list-style:none;">
+        <h3 style="margin:0;">Dataset 1 — Calibrações Fósseis Obrigatórias (Obj. 3)</h3>
+        <span class="badge ${badgeCls}"><i></i>${done}/${total} ${done === 1 ? "clado incluído" : "clados incluídos"}</span>
+      </summary>
+      <div class="fossil-grid">
+        ${FOSSIL_CALIBRATIONS.map(fc => {
+          const checked = Boolean(map[fc.id]);
+          return `<label class="fossil-item${checked ? " done" : ""}">
+            <input type="checkbox" data-fossil-id="${esc(fc.id)}" ${checked ? "checked" : ""}>
+            <span class="fossil-body">
+              <span class="fossil-title">${esc(fc.label)}</span>
+              <span class="fossil-meta">→ ${esc(fc.clade)}</span>
+              <small>${esc(fc.reference)}</small>
+            </span>
+          </label>`;
+        }).join("")}
+      </div>
+    </details>`;
+}
+
+/* ================= Prontidão ao vivo dos Manuscritos 1–3 ================= */
+
+function resolveManuscriptKind(m) {
+  if (m?.templateKey === "ms1" || m?.templateKey === "ms2" || m?.templateKey === "ms3") {
+    return m.templateKey;
+  }
+  const t = normTxt(m?.title || "");
+  if (!t) return "";
+  if (/(cospeciat|cophylog|cofilogen|host switch|troca de hospedeiro|coevolu)/.test(t)) return "ms3";
+  if (/(origin|diversif|dispers|filogen|biogeog|datacao|dating)/.test(t)) return "ms2";
+  if (/(taxonom|especie|species|nov\b|integrative|tratamento)/.test(t)) return "ms1";
+  return "";
+}
+
+function evaluateScopedTaxaReadiness(manuscriptId) {
+  const allTaxa = (state.taxa || []).filter(Boolean);
+  const scoped = allTaxa.filter(t => !t.manuscriptId || t.manuscriptId === manuscriptId);
+  const list = scoped.length ? scoped : allTaxa;
+  let ready = 0;
+  for (const t of list) {
+    const linkedColls = (Array.isArray(t.collectionIds) ? t.collectionIds : [])
+      .map(collectionById)
+      .filter(Boolean);
+    const seen = new Set();
+    const linkedCults = [];
+    linkedColls.forEach(c => {
+      culturesForCollection(c.id).forEach(cu => {
+        if (cu && cu.id && !seen.has(cu.id)) {
+          seen.add(cu.id);
+          linkedCults.push(cu);
+        }
+      });
+    });
+    const res = evaluateTaxonReadiness(
+      normalizeTaxonForReadiness(t),
+      linkedColls,
+      normalizeCulturesForReadiness(linkedCults),
+    );
+    if (res.readyForPublication) ready += 1;
+  }
+  return { total: list.length, ready };
+}
+
+function renderDeliverableChips(m, cophStats, fossilDone, ckStats) {
+  const kind = resolveManuscriptKind(m);
+  if (!kind) return "";
+
+  const chip = (label, tone = "", title = "") =>
+    `<span class="ms-chip${tone ? " " + tone : ""}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}</span>`;
+
+  const chips = [];
+  if (kind === "ms1") {
+    const { total, ready } = evaluateScopedTaxaReadiness(m.id);
+    chips.push(chip(
+      `spp. nov. prontas: ${ready}/${total}`,
+      total > 0 && ready === total ? "ok" : (total > 0 ? "blue" : ""),
+      "Espécies candidatas com prontidão ICN/MycoBank completa (evaluateTaxonReadiness)",
+    ));
+    chips.push(chip(
+      `Culturas validadas: ${cophStats.validatedCultures}`,
+      cophStats.validatedCultures > 0 ? "ok" : "",
+      "Culturas de Hemiptera confirmadas por sequência",
+    ));
+    chips.push(chip(
+      `INPA-Fungos: ${cophStats.inpaFungos}`,
+      cophStats.inpaFungos > 0 ? "ok" : "",
+      "Culturas depositadas na coleção INPA-Fungos",
+    ));
+  } else if (kind === "ms2") {
+    chips.push(chip(
+      `Genomas fungo: ${cophStats.fungusGenome}`,
+      cophStats.fungusGenome > 0 ? "ok" : "",
+      "Espécimes Hemiptera com genoma fúngico sequenciado/montado/BUSCO/GenBank",
+    ));
+    chips.push(chip(
+      `Sequências / NCBI: ${cophStats.publicSeqs}`,
+      cophStats.publicSeqs > 0 ? "ok" : "",
+      "Coletas Hemiptera com acessos GenBank ou genoma depositado",
+    ));
+    chips.push(chip(
+      `Calibrações fósseis: ${fossilDone}/${FOSSIL_CALIBRATIONS.length}`,
+      fossilDone === FOSSIL_CALIBRATIONS.length ? "ok" : "warn",
+      "Clados das 2 calibrações fósseis obrigatórias no Dataset 1 (Obj. 3)",
+    ));
+    if (ckStats.dataset1Count > 0) {
+      chips.push(chip(
+        `Dataset 1: ${ckStats.dataset1Count}/${ckStats.total}`,
+        "blue",
+        "Espécies do Checklist Global marcadas para o Dataset 1",
+      ));
+    }
+  } else if (kind === "ms3") {
+    chips.push(chip(
+      `Par cofilogenia ✓: ${cophStats.pairedReady}`,
+      cophStats.pairedReady > 0 ? "ok" : "warn",
+      "Cadáveres Hemiptera com genoma fúngico montado + genoma hospedeiro pronto (Obj. 5)",
+    ));
+    chips.push(chip(
+      `DNA Hospedeiro: ${cophStats.hostDna}`,
+      cophStats.hostDna > 0 ? "blue" : "",
+      "Extrações de DNA do hospedeiro Hemiptera concluídas",
+    ));
+    chips.push(chip(
+      `Genomas Hospedeiro: ${cophStats.hostGenome}`,
+      cophStats.hostGenome > 0 ? "ok" : "",
+      "Genomas de hospedeiros Hemiptera sequenciados/montados",
+    ));
+  }
+
+  return chips.length ? `<div class="ms-chips">${chips.join("")}</div>` : "";
+}
+
+function oaBadgeHtml(m) {
+  const oa = m?.oaStrategy ? OA_BY_ID[m.oaStrategy] : null;
+  if (!oa) return "";
+  const txt = oa.id === "capes_padict" ? oa.label : oa.shortLabel;
+  return `<span class="badge oa-badge ${oa.tone}" title="${esc(oa.label + " — " + oa.costNote)}"><i></i>${esc(txt)}</span>`;
+}
+
+export function renderManuCards() {
   const wrap = $("#manu-cards");
-  wrap.innerHTML = state.manuscripts.map(m => `<div class="card ecard">
-    <div class="top"><h4>${esc(m.title)}</h4></div>
-    <div class="meta"><b>${esc(m.period)}</b></div>
-    <div class="meta">Alvo: ${esc(m.journals)}</div>
-    <div class="prog-row">
-      <select class="stage-select" data-stage="${m.id}">
-        ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
-      </select>
-      <input type="range" min="0" max="100" step="5" value="${m.progress}" data-prog="${m.id}">
-      <span class="pct">${m.progress}%</span>
-    </div>
-    <div class="pbar"><i style="width:${m.progress}%"></i></div>
-    ${m.notes ? `<div class="notes">${esc(m.notes)}</div>` : ""}
-    <div class="foot"><button class="btn ghost sm" data-edit-manu="${m.id}">Editar</button></div>
-  </div>`).join("") || `<div class="empty">Nenhum manuscrito.</div>`;
+  if (!wrap) return;
+  const list = state.manuscripts || [];
+  if (!list.length) {
+    wrap.innerHTML = `<div class="card empty" style="grid-column:1 / -1; display:flex; flex-direction:column; align-items:center; gap:10px;">
+      <div>Nenhum manuscrito cadastrado ainda.</div>
+      <button type="button" class="btn ghost sm" data-load-ms-inline>Carregar MS 1–3 do projeto</button>
+    </div>`;
+    return;
+  }
+
+  const cophStats = cophylogenyStats(true);
+  const fossilDone = countReadyFossils();
+  const ckStats = getChecklistStats();
+
+  wrap.innerHTML = list.map(m => {
+    const oaHtml = oaBadgeHtml(m);
+    const chipsHtml = renderDeliverableChips(m, cophStats, fossilDone, ckStats);
+    return `<div class="card ecard">
+      <div class="top">
+        <h4>${esc(m.title)}</h4>
+        ${oaHtml}
+      </div>
+      <div class="meta"><b>${esc(m.period || "Período não definido")}</b></div>
+      <div class="meta">Alvo: ${esc(m.journals || "—")}</div>
+      ${chipsHtml}
+      <div class="prog-row">
+        <select class="stage-select" data-stage="${esc(m.id)}">
+          ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
+        </select>
+        <input type="range" min="0" max="100" step="5" value="${m.progress ?? 0}" data-prog="${esc(m.id)}">
+        <span class="pct">${m.progress ?? 0}%</span>
+      </div>
+      <div class="pbar"><i style="width:${m.progress ?? 0}%"></i></div>
+      ${m.notes ? `<div class="notes">${esc(m.notes)}</div>` : ""}
+      <div class="foot"><button class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button></div>
+    </div>`;
+  }).join("");
+}
+
+/* ================= Carregamento idempotente de MS 1–3 ================= */
+
+export function loadProposalManuscripts() {
+  if (!Array.isArray(state.manuscripts)) state.manuscripts = [];
+  let added = 0;
+
+  for (const tpl of MANUSCRIPT_TEMPLATES) {
+    const tplNorm = normTxt(tpl.title);
+    const exists = state.manuscripts.some(m => {
+      if (!m) return false;
+      if (m.templateKey === tpl.id) return true;
+      const mNorm = normTxt(m.title || "");
+      if (mNorm && mNorm === tplNorm) return true;
+      return false;
+    });
+    if (exists) continue;
+    state.manuscripts.push({
+      id: uid(),
+      templateKey: tpl.id,
+      title: tpl.title,
+      period: tpl.period,
+      journals: tpl.journals,
+      oaStrategy: tpl.defaultOaStrategy || "capes_padict",
+      stage: "planejamento",
+      progress: 0,
+      notes: tpl.scope || "",
+    });
+    added += 1;
+  }
+
+  if (!added) {
+    toast("Os 3 manuscritos do projeto (MS 1–3) já estão carregados.");
+    return 0;
+  }
+
+  save({ dirtyLists: ["manuscripts"], views: ["manu", "dash"] });
+  markDirty(["manu", "dash"]);
+  renderDirty();
+  toast(`${added} ${added === 1 ? "manuscrito do projeto carregado" : "manuscritos do projeto carregados"} (MS 1–3).`);
+  return added;
+}
+
+/* ================= render principal da aba ================= */
+
+export function renderManu() {
+  const seg = $("#manu-seg");
+  if (seg) {
+    seg.querySelectorAll("button[data-sub]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.sub === manuSub);
+    });
+  }
+
+  const paneManu = $("#manu-pane");
+  const paneChecklist = $("#manu-checklist");
+  const paneTaxa = $("#manu-taxa");
+  if (paneManu) paneManu.hidden = manuSub !== "manu";
+  if (paneChecklist) paneChecklist.hidden = manuSub !== "checklist";
+  if (paneTaxa) paneTaxa.hidden = manuSub !== "taxa";
+
+  const btnAddTaxon = $("#btn-add-taxon");
+  const btnAddManu = $("#btn-add-manu");
+  const btnLoadMs = $("#btn-load-ms");
+  if (btnAddTaxon) btnAddTaxon.hidden = manuSub !== "taxa";
+  if (btnAddManu) btnAddManu.hidden = manuSub !== "manu";
+  if (btnLoadMs) btnLoadMs.hidden = manuSub !== "manu";
+
+  const hint = $("#manu-hint");
+  if (hint && SUB_HINTS[manuSub]) hint.textContent = SUB_HINTS[manuSub];
+
+  if (manuSub === "checklist") {
+    renderChecklist(paneChecklist);
+  } else if (manuSub === "taxa") {
+    renderTaxa(paneTaxa);
+  } else {
+    renderFossils();
+    renderManuCards();
+  }
 }
 
 let inited = false;
@@ -38,12 +373,46 @@ export function initManu() {
   inited = true;
   registerView("manu", renderManu);
 
+  $("#manu-seg")?.addEventListener("click", e => {
+    const btn = e.target.closest("button[data-sub]");
+    if (!btn) return;
+    const sub = btn.dataset.sub;
+    if (!VALID_SUBS.has(sub) || sub === manuSub) return;
+    setManuSub(sub);
+    renderManu();
+  });
+
+  $("#btn-imagej")?.addEventListener("click", () => openImageJModal(null));
+  $("#btn-add-taxon")?.addEventListener("click", () => openTaxonEditor(null));
+  $("#btn-load-ms")?.addEventListener("click", () => loadProposalManuscripts());
+
+  $("#manu-fossils")?.addEventListener("toggle", e => {
+    if (e.target.matches("[data-fossil-details]")) {
+      fossilsOpen = e.target.open;
+      const sum = e.target.querySelector("summary");
+      if (sum) sum.style.marginBottom = fossilsOpen ? "10px" : "0";
+    }
+  }, true);
+
+  $("#manu-fossils")?.addEventListener("change", e => {
+    const fid = e.target?.dataset?.fossilId;
+    if (!fid) return;
+    const next = { ...getFossilCalibMap(), [fid]: Boolean(e.target.checked) };
+    setSetting("fossilCalib", next, { views: ["manu"] });
+    renderFossils();
+    renderManuCards();
+  });
+
   $("#manu-cards")?.addEventListener("input", e => {
     if (e.target.dataset.prog) {
       const val = Number(e.target.value);
       const card = e.target.closest(".ecard");
-      card.querySelector(".pct").textContent = val + "%";
-      card.querySelector(".pbar > i").style.width = val + "%";
+      if (card) {
+        const pctEl = card.querySelector(".pct");
+        const barEl = card.querySelector(".pbar > i");
+        if (pctEl) pctEl.textContent = val + "%";
+        if (barEl) barEl.style.width = val + "%";
+      }
     }
   });
 
@@ -64,6 +433,10 @@ export function initManu() {
   });
 
   $("#manu-cards")?.addEventListener("click", e => {
+    if (e.target.closest("[data-load-ms-inline]")) {
+      loadProposalManuscripts();
+      return;
+    }
     const id = e.target.closest("[data-edit-manu]")?.dataset.editManu;
     if (!id) return;
     const m = state.manuscripts.find(x => x.id === id);
@@ -96,4 +469,15 @@ export function initManu() {
       },
     });
   });
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("phd:manu-sub", e => {
+      const sub = typeof e?.detail === "string" ? e.detail : e?.detail?.sub;
+      if (VALID_SUBS.has(sub)) {
+        setManuSub(sub);
+        markDirty("manu");
+        renderManu();
+      }
+    });
+  }
 }

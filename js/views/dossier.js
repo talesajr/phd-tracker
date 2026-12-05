@@ -25,6 +25,7 @@ import {
 } from "../../data/expedition-playbooks.js";
 import { SITE_RAIO_PADRAO, TRIP_STATUS, TRIP_TYPES } from "../config.js";
 import { csvDownload } from "../export.js";
+import { downloadFieldDossierPDF } from "../field-pdf.js";
 import {
   coordPar,
   ehHemiptera,
@@ -685,6 +686,29 @@ function closeDossierModal() {
   dossierCtx = null;
 }
 
+async function triggerFieldPdfDownload(btn, target, mode) {
+  if (!target || btn?.disabled) return;
+  const prevText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Gerando PDF…";
+  }
+  try {
+    await downloadFieldDossierPDF(target, mode);
+    toast("Dossiê de campo baixado em PDF.");
+  } catch (err) {
+    console.error("Erro ao gerar Dossiê de Campo PDF:", err);
+    toast(err?.message
+      ? `Não foi possível gerar o PDF offline: ${err.message}`
+      : "Não foi possível gerar o PDF offline — verifique se os arquivos do app estão em cache.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  }
+}
+
 function initDossierModal() {
   if (dossierInited || typeof document === "undefined") return;
   dossierInited = true;
@@ -805,6 +829,12 @@ function initDossierModal() {
         openTripPlanner(openTripBtn.dataset.openTripPlanner, "orcamento");
         return;
       }
+
+      const sitePdfBtn = e.target.closest("[data-site-pdf]");
+      if (sitePdfBtn) {
+        triggerFieldPdfDownload(sitePdfBtn, site, "site");
+        return;
+      }
       return;
     }
 
@@ -817,6 +847,12 @@ function initDossierModal() {
       if (tabBtn) {
         dossierCtx.tab = tabBtn.dataset.plannerTab;
         renderTripPlannerContent(trip, dossierCtx.tab);
+        return;
+      }
+
+      const tripPdfBtn = e.target.closest("[data-planner-pdf]");
+      if (tripPdfBtn) {
+        triggerFieldPdfDownload(tripPdfBtn, trip, "trip");
         return;
       }
 
@@ -1210,6 +1246,7 @@ function renderSiteDossierContent(site, year) {
   // Footer
   $("#dossier-foot").innerHTML = `
     <button type="button" class="btn ghost left" data-dossier-close>Fechar</button>
+    <button type="button" class="btn ghost" data-site-pdf title="Baixar dossiê de campo imprimível/offline em PDF">📄 PDF Dossiê</button>
     <button type="button" class="btn ghost" data-site-view-coll ${stats.totalAll ? "" : "disabled"}>Ver coletas (${stats.totalAll})</button>
     <button type="button" class="btn ghost" data-site-edit>Editar sítio</button>
     <button type="button" class="btn primary" data-site-plan-trip>+ Planejar expedição aqui</button>`;
@@ -1977,6 +2014,7 @@ function renderTripPlannerContent(trip, activeTab) {
 
   $("#dossier-foot").innerHTML = `
     <button type="button" class="btn ghost left" data-planner-edit-trip>Editar expedição</button>
+    <button type="button" class="btn ghost" data-planner-pdf title="Baixar dossiê de campo imprimível/offline em PDF">📄 PDF Dossiê</button>
     <button type="button" class="btn primary" data-dossier-close>Fechar</button>`;
 }
 

@@ -12,6 +12,7 @@ import {
   scoreCandidateSite,
 } from "../../data/expedition-playbooks.js";
 import { TRIP_STATUS, TRIP_TYPES } from "../config.js";
+import { downloadFieldDossierPDF } from "../field-pdf.js";
 import {
   avisoEstacao,
   carregarGeo,
@@ -36,7 +37,7 @@ import {
   state,
   viagemEncerrada,
 } from "../state.js";
-import { $, activeView, markDirty, registerView, renderDirty, switchView } from "../ui.js";
+import { $, activeView, markDirty, registerView, renderDirty, switchView, toast } from "../ui.js";
 import {
   budgetItemToBrl,
   buildAcademicBusyMonths,
@@ -338,6 +339,7 @@ function renderExpedicoesPane() {
       ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}
       <div class="foot">
         <button type="button" class="btn primary sm" data-plan-trip="${esc(t.id)}">${isField ? "Orçamento & Checklist" : "Orçamento & Gastos"}</button>
+        ${isField ? `<button type="button" class="btn ghost sm" data-pdf-trip="${esc(t.id)}" title="Baixar Dossiê de Campo offline em PDF">📄 PDF</button>` : ""}
         <button type="button" class="btn ghost sm" data-gastos-trip="${esc(t.id)}">Gastos${expCount ? ` (${expCount})` : ""}</button>
         <button type="button" class="btn ghost sm" data-edit-trip="${esc(t.id)}">Editar</button>
         ${isField ? `<button type="button" class="btn ghost sm" data-mapa-viagem="${esc(t.id)}">Ver no mapa</button>` : ""}
@@ -760,6 +762,28 @@ export function initTrip() {
 
     const planTrip = e.target.closest("[data-plan-trip]");
     if (planTrip) { openTripPlanner(planTrip.dataset.planTrip, "orcamento"); return; }
+
+    const pdfTrip = e.target.closest("[data-pdf-trip]");
+    if (pdfTrip) {
+      const trip = (state.trips || []).find(t => t.id === pdfTrip.dataset.pdfTrip);
+      if (!trip || pdfTrip.disabled) return;
+      const prevText = pdfTrip.textContent;
+      pdfTrip.disabled = true;
+      pdfTrip.textContent = "Gerando PDF…";
+      downloadFieldDossierPDF(trip, "trip")
+        .then(() => { toast("Dossiê de campo baixado em PDF."); })
+        .catch(err => {
+          console.error("Erro ao gerar Dossiê de Campo PDF:", err);
+          toast(err?.message
+            ? `Não foi possível gerar o PDF offline: ${err.message}`
+            : "Não foi possível gerar o PDF offline — verifique se os arquivos do app estão em cache.");
+        })
+        .finally(() => {
+          pdfTrip.disabled = false;
+          pdfTrip.textContent = prevText;
+        });
+      return;
+    }
 
     const gastosTrip = e.target.closest("[data-gastos-trip]");
     if (gastosTrip) { openTripPlanner(gastosTrip.dataset.gastosTrip, "gastos"); return; }

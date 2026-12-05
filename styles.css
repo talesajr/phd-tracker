@@ -242,20 +242,22 @@ dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: rgba(0,0,0,0.35); }
 #modal-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .modal-head { padding: 16px 20px 10px; font-size: 16px; font-weight: 650; flex: 0 0 auto; }
-.modal-body { padding: 10px 20px 14px; display: grid; gap: 12px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
-.modal-body .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.modal-body { padding: 10px 20px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-y: auto; min-height: 0; min-width: 0; flex: 0 1 auto; }
+.modal-body .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; }
 @media (max-width: 520px) {
-  .modal-body .row2 { grid-template-columns: 1fr; }
+  .modal-body .row2 { grid-template-columns: minmax(0, 1fr); }
   .modal-head { padding: 12px 14px 10px; }
   .modal-body { padding: 10px 14px 12px; }
   .modal-foot { padding: 10px 14px 12px; gap: 6px; }
 }
+.modal-body .field, .field { min-width: 0; max-width: 100%; }
 .field label { display: block; font-size: 12px; font-weight: 650; color: var(--ink-2); margin-bottom: 4px; }
 .field input, .field select, .field textarea {
-  width: 100%; font-family: inherit; font-size: 13.5px; padding: 8px 10px;
+  width: 100%; max-width: 100%; min-width: 0; font-family: inherit; font-size: 13.5px; padding: 8px 10px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--page); color: var(--ink-1);
 }
 .field textarea { min-height: 70px; resize: vertical; }
+#modal .coords { white-space: normal; overflow-wrap: anywhere; }
 .modal-foot { padding: 12px 20px 16px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; flex: 0 0 auto; }
 .modal-foot .left { margin-right: auto; }
 
@@ -356,9 +358,9 @@ table.prev.sug .sug-n { color: var(--muted); font-size: 11.5px; margin-left: 4px
 table.prev.sug .sug-fonte { color: var(--ink-2); font-size: 11.5px; }
 
 /* ---- formulário: mais campos e status do GPS ---- */
-details.mais-campos { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+details.mais-campos { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; min-width: 0; max-width: 100%; }
 details.mais-campos summary { cursor: pointer; font-size: 12.5px; font-weight: 650; color: var(--ink-2); }
-details.mais-campos .mais-corpo { display: grid; gap: 12px; margin-top: 10px; }
+details.mais-campos .mais-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px; min-width: 0; }
 .acao-status { font-size: 12.5px; color: var(--ink-2); margin-left: 8px; font-variant-numeric: tabular-nums; }
 
 /* ---- material examinado ---- */
@@ -405,7 +407,8 @@ details.mais-campos .mais-corpo { display: grid; gap: 12px; margin-top: 10px; }
 /* ---- planejamento de campo ---- */
 .campo-cob { margin-bottom: 14px; }
 .link-btn { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
-.checks { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; padding: 4px 2px; }
+.checks { display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; padding: 4px 2px; min-width: 0; max-width: 100%; }
+.checks .checkline { flex-wrap: wrap; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .lacunas { display: flex; flex-direction: column; gap: 8px; }
 .lacuna-item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 10px; align-items: center;
   border-top: 1px solid var(--grid); padding-top: 8px; }
@@ -983,13 +986,461 @@ details.cult-checks summary {
 }
 body:has(dialog[open]) .fab-capture { display: none; }
 
+/* ---- Manuscritos & Taxonomia Integrativa (Fase 3) ---- */
+.manu-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+#manu-pane,
+#manu-checklist,
+#manu-taxa { min-width: 0; }
+#manu-checklist,
+#manu-taxa {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Calibrações fósseis obrigatórias (Dataset 1) */
+.fossil-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-left: 3px solid var(--accent);
+  min-width: 0;
+}
+.fossil-box details summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink-1);
+}
+.fossil-details > summary::-webkit-details-marker { display: none; }
+.tag-chip.ok {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, var(--surface-1));
+  color: var(--good-text);
+}
+.fossil-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .fossil-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.fossil-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--page);
+  color: var(--ink-1);
+  font-size: 12.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition: border-color .15s ease, background .15s ease;
+}
+.fossil-item:hover { border-color: var(--accent-mid); }
+.fossil-item.done,
+.fossil-item.checked,
+.fossil-item:has(input:checked) {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+  background: color-mix(in srgb, var(--good) 8%, var(--page));
+}
+.fossil-item input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: var(--good);
+  flex: 0 0 auto;
+}
+.fossil-item .fossil-body { flex: 1; min-width: 0; }
+.fossil-item .fossil-title { font-weight: 650; color: var(--ink-1); }
+.fossil-item .fossil-meta,
+.fossil-item small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+/* Badges OA & chips de prontidão dos manuscritos */
+.oa-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 9px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--good) 44%, var(--border));
+  background: color-mix(in srgb, var(--good) 12%, var(--surface-1));
+  color: var(--good-text);
+  white-space: nowrap;
+  max-width: 100%;
+}
+.oa-badge.b-blue,
+.oa-badge.blue {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+  color: var(--accent-deep);
+}
+.oa-badge.b-warn,
+.oa-badge.warn {
+  border-color: color-mix(in srgb, var(--warning) 52%, var(--border));
+  background: color-mix(in srgb, var(--warning) 18%, var(--surface-1));
+  color: var(--ink-1);
+}
+.oa-badge.b-crit,
+.oa-badge.crit {
+  border-color: color-mix(in srgb, var(--critical) 48%, var(--border));
+  background: color-mix(in srgb, var(--critical) 14%, var(--surface-1));
+  color: var(--critical);
+}
+.ms-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.ms-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--page);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ms-chip b,
+.ms-chip strong { color: var(--ink-1); }
+.ms-chip.ok,
+.ms-chip.done,
+.ms-chip.good {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+  background: color-mix(in srgb, var(--good) 11%, var(--surface-1));
+  color: var(--good-text);
+}
+.ms-chip.warn {
+  border-color: color-mix(in srgb, var(--warning) 48%, var(--border));
+  background: color-mix(in srgb, var(--warning) 15%, var(--surface-1));
+  color: var(--ink-1);
+}
+.ms-chip.blue,
+.ms-chip.accent {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-1));
+  color: var(--accent-deep);
+}
+
+/* BioGeoBEARS 6-realm filter bar */
+.realm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.realm-chip {
+  appearance: none;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.realm-chip:hover { border-color: var(--accent-mid); color: var(--ink-1); }
+.realm-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.realm-chip.active,
+.realm-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-deep);
+}
+.realm-chip .realm-dot,
+.realm-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+  display: inline-block;
+}
+.realm-chip .realm-n,
+.realm-chip small { font-size: 11px; opacity: 0.85; }
+
+/* Checklist Global (40 espécies) */
+.checklist-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .checklist-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .checklist-kpis { grid-template-columns: minmax(0, 1fr); }
+}
+.checklist-kpis .tile,
+.checklist-kpis .card { min-width: 0; }
+.checklist-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.checklist-filters input[type="search"],
+.checklist-filters input[type="text"] {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-1);
+  color: var(--ink-1);
+}
+.checklist-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.checklist-table th {
+  font-size: 11px;
+  padding: 7px 9px;
+  white-space: nowrap;
+}
+.checklist-table td {
+  padding: 8px 9px;
+  vertical-align: top;
+}
+.checklist-table .sp-name,
+.checklist-table td:first-child em,
+.checklist-table td:first-child i {
+  font-style: italic;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+.checklist-table tbody tr {
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.checklist-table tbody tr:hover td { background: var(--page); }
+.checklist-table .tag-row { gap: 4px; }
+.checklist-table .tag-chip { font-size: 11px; padding: 1px 6px; }
+
+/* Táxons candidatos & Delimitação integrativa / ICN */
+.taxon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 15px 17px;
+  box-shadow: var(--shadow);
+}
+.taxon-card.ready,
+.taxon-card.is-ready { border-left: 3px solid var(--good); }
+.taxon-card .top {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.taxon-card .top h4 {
+  font-size: 14.5px;
+  font-weight: 650;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.taxon-card .meta {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.taxon-card .meta b { color: var(--ink-1); }
+.taxon-card .foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.concord-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+.concord-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--page);
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 100%;
+}
+.concord-chip.ok,
+.concord-chip.on,
+.concord-chip.done,
+.concord-chip.active {
+  background: color-mix(in srgb, var(--good) 15%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+  color: var(--good-text);
+}
+.icn-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--page);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  min-width: 0;
+}
+.icn-bar .icn-head,
+.icn-bar .icn-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.icn-bar .pbar { height: 7px; }
+.icn-bar .pbar > i.good,
+.icn-bar.ready .pbar > i { background: var(--good); }
+.icn-bar .pbar > i.warn { background: var(--warning); }
+.icn-bar .icn-missing,
+.icn-bar small {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.morph-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.morph-chips > * {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--page);
+  border: 1px solid var(--border);
+  color: var(--ink-2);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.morph-chips b,
+.morph-chips strong { color: var(--ink-1); }
+
+/* ImageJ2 CSV Formatter modal */
+.imagej-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1.5px dashed var(--baseline);
+  border-radius: 10px;
+  background: var(--page);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color .15s ease, background .15s ease;
+}
+.imagej-drop:hover,
+.imagej-drop.drag,
+.imagej-drop.dragover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--page));
+  color: var(--ink-1);
+}
+.imagej-drop input[type="file"] { max-width: 100%; font-size: 12.5px; }
+.imagej-out {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--page);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.imagej-code {
+  font-family: "Times New Roman", Times, Georgia, serif;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-1);
+  background: var(--surface-1);
+  border: 1px solid var(--grid);
+  border-radius: 8px;
+  padding: 10px 12px;
+  user-select: text;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* ---- Ajustes responsivos finos (celulares <= 620px) ---- */
 @media (max-width: 620px) {
   nav.tabs button { min-height: 44px; display: inline-flex; align-items: center; }
   #trip-seg,
-  #coll-seg { display: flex; flex-wrap: wrap; overflow: visible; width: 100%; }
+  #coll-seg,
+  #manu-seg { display: flex; flex-wrap: wrap; overflow: visible; width: 100%; }
   #trip-seg button { flex: 1 1 45%; min-height: 44px; text-align: center; padding: 6px 8px; font-size: 12.5px; }
-  #coll-seg button { flex: 1 1 auto; min-height: 44px; text-align: center; padding: 6px 10px; font-size: 12.5px; }
+  #coll-seg button,
+  #manu-seg button { flex: 1 1 auto; min-height: 44px; text-align: center; padding: 6px 10px; font-size: 12.5px; }
   #coll-view button { min-height: 44px; }
   #coll-search { min-width: 0; width: 100%; flex: 1 1 100%; min-height: 44px; }
   [data-cult-search] { min-height: 44px; }
@@ -998,16 +1449,25 @@ body:has(dialog[open]) .fab-capture { display: none; }
   .pill-btn,
   .toggle-pill,
   .cult-card .btn,
-  .cult-week12 .btn { min-height: 44px; }
+  .cult-week12 .btn,
+  .taxon-card .btn,
+  .realm-chip,
+  .checklist-filters .pill-btn { min-height: 44px; }
+  .checklist-filters input[type="search"],
+  .checklist-filters input[type="text"] { width: 100%; flex: 1 1 100%; min-height: 44px; }
   .gps-stop-btn { min-height: 40px; padding: 6px 12px; }
   .fila-item { flex-wrap: wrap; min-height: 44px; }
   .dash-item { flex-wrap: wrap; }
   .lab-linha { grid-template-columns: 108px 1fr 48px; gap: 6px; font-size: 12.5px; }
-  .tag-chip { white-space: normal; overflow-wrap: anywhere; }
+  .tag-chip,
+  .oa-badge,
+  .ms-chip,
+  .concord-chip { white-space: normal; overflow-wrap: anywhere; }
   #dossier-modal .modal-head { padding: 12px 14px; }
   #dossier-modal .modal-foot { padding: 10px 14px; gap: 6px; }
   #dossier-modal .modal-foot .btn { padding: 6px 10px; font-size: 12.5px; }
   .dossier-sec { padding: 10px 11px; }
 }
+
 
 
