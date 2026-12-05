@@ -66,6 +66,7 @@ import {
   capturarGPS,
   closeModal,
   confirmDialog,
+  icon,
   markDirty,
   openModal,
   registerView,
@@ -304,6 +305,21 @@ function startModalGPS() {
   }, { showStop: true });
 }
 
+function decorateModalButtons(wrap) {
+  if (!wrap || typeof wrap.querySelector !== "function") return;
+  const defs = [
+    ['[data-action="gps"]', "crosshair"],
+    ['[data-action="isolate"]', "flask"],
+    ['[data-action="drive"]', "search"],
+  ];
+  for (const [sel, name] of defs) {
+    const btn = wrap.querySelector(sel);
+    if (btn && !btn.querySelector(".ico")) {
+      btn.insertAdjacentHTML("afterbegin", icon(name, { size: 14 }));
+    }
+  }
+}
+
 function collFields({ campo = false, editId = null } = {}) {
   const depois = campo; // no modo campo, estes vão para "Mais campos"
   const nCult = editId ? culturesForCollection(editId).length : 0;
@@ -320,7 +336,7 @@ function collFields({ campo = false, editId = null } = {}) {
     },
     { key: "lat", label: "Latitude (graus decimais)", half: true, inputmode: "decimal" },
     { key: "lon", label: "Longitude (graus decimais)", half: true, inputmode: "decimal" },
-    { key: "gps", label: campo ? "📍 Recapturar GPS" : "📍 Capturar com o GPS do aparelho", type: "button", status: true },
+    { key: "gps", label: campo ? "Recapturar GPS" : "Capturar com o GPS do aparelho", type: "button", status: true },
     { key: "gpsAcc", label: "Precisão GPS (m)", half: true, inputmode: "decimal" },
     { key: "altitude", label: "Altitude (m)", half: true, inputmode: "decimal" },
     { key: "currentId", label: "ID atual (nome científico provisório)" },
@@ -335,7 +351,7 @@ function collFields({ campo = false, editId = null } = {}) {
     { key: "substrate", label: "Substrato" },
     ...(editId ? [{
       key: "isolate",
-      label: nCult ? `🧫 + Isolar cultura (${nCult} vinculada${nCult > 1 ? "s" : ""})` : "🧫 + Isolar cultura (BOD 25 °C)",
+      label: nCult ? `+ Isolar cultura (${nCult} vinculada${nCult > 1 ? "s" : ""})` : "+ Isolar cultura (BOD 25 °C)",
       type: "button",
       status: true,
     }] : []),
@@ -343,7 +359,7 @@ function collFields({ campo = false, editId = null } = {}) {
     { key: "voucher", label: "Voucher de herbário", half: true, more: depois },
     { key: "barcode", label: "Barcode de herbário", half: true, more: depois },
     { key: "photos", label: "Pasta de fotos (link do Google Drive — opcional)", more: depois },
-    { key: "drive", label: "🔍 Abrir as fotos desta coleta no Drive", type: "button", more: depois },
+    { key: "drive", label: "Abrir as fotos desta coleta no Drive", type: "button", more: depois },
     { key: "notes", label: "Notas", type: "textarea" },
     { key: "family", label: "Família (ex.: Ophiocordycipitaceae)", half: true, more: true },
     { key: "author", label: "Autor do nome (ex.: (Mains) G.H. Sung et al.)", half: true, more: true },
@@ -387,7 +403,7 @@ function sampleFields() {
     { key: "genbank", label: "GenBank (acessos)", half: true },
     { key: "tripId", label: "Visita a herbário (viagem)", type: "select", options: tripOptions("herbário") },
     { key: "photos", label: "Fotos / pasta no Drive (link https://…)" },
-    { key: "drive", label: "🔍 Abrir fotos no Drive", type: "button" },
+    { key: "drive", label: "Abrir fotos no Drive", type: "button" },
     { key: "notes", label: "Notas", type: "textarea" },
   ];
 }
@@ -470,7 +486,7 @@ function renderLoanStatus(s) {
     parts.push(`<span class="coords" title="GenBank: ${esc(s.genbank)}">GB ✓</span>`);
   }
   if (isSafeHttpUrl(s.photos)) {
-    parts.push(`<a href="${esc(s.photos)}" target="_blank" rel="noopener" title="Abrir fotos no Drive" style="text-decoration:none;">📷</a>`);
+    parts.push(`<a href="${esc(s.photos)}" target="_blank" rel="noopener" title="Abrir fotos no Drive" aria-label="Abrir fotos no Drive" style="display:inline-flex;align-items:center;color:var(--accent);text-decoration:none;">${icon("camera", { size: 15 })}</a>`);
   }
   return parts.length ? `<div class="tag-row">${parts.join("")}</div>` : "—";
 }
@@ -481,13 +497,13 @@ const COLL_COLS = {
   mine: [
     {
       key: "code", label: "Coleta", type: "nat",
-      cell: c => `<span style="font-weight:650; white-space:nowrap;">${esc(c.code || "—")}</span>`
-        + (listaDups.has(normTxt(c.code)) ? ` <span class="dup-tag" title="Código repetido — renumere um dos registros">⚠ repetido</span>` : "")
+      cell: c => `<span class="code-mono" style="white-space:nowrap;">${esc(c.code || "—")}</span>`
+        + (listaDups.has(normTxt(c.code)) ? ` <span class="dup-tag" style="display:inline-flex;align-items:center;gap:3px;" title="Código repetido — renumere um dos registros">${icon("alert", { size: 11 })} repetido</span>` : "")
         + (c.morphStage ? `<div class="coords">${esc(c.morphStage)}</div>` : ""),
     },
     { key: "date", label: "Data", type: "date", cls: "num", cell: c => esc(c.date || "—") },
     { key: "colltype", label: "Tipo", type: "txt", cell: c => esc(c.colltype || "—") },
-    { key: "currentId", label: "ID atual", type: "txt", cell: c => `<i>${esc(c.currentId || "—")}</i>` },
+    { key: "currentId", label: "ID atual", type: "txt", cell: c => (c.currentId ? `<em class="sp-name">${esc(c.currentId)}</em>` : "—") },
     { key: "host", label: "Hospedeiro", type: "txt", cell: c => esc(c.host || "—") },
     { key: "hostGroup", label: "Grupo", type: "txt", cell: c => esc(c.hostGroup || "—") },
     {
@@ -507,7 +523,7 @@ const COLL_COLS = {
           bits.push(`<span class="badge b-good cophylo-badge" title="Fungo montado + hospedeiro sequenciado/montado (Obj. 5)"><i></i>Par cofilogenia ✓</span>`);
         }
         if (nCult > 0) {
-          bits.push(`<button type="button" class="tag-chip link-chip" data-isolate="${esc(c.id)}" title="${nCult} cultura(s) vinculada(s) — clique para novo isolamento">🧫 ${nCult} · + Isolar</button>`);
+          bits.push(`<button type="button" class="tag-chip link-chip" data-isolate="${esc(c.id)}" title="${nCult} cultura(s) vinculada(s) — clique para novo isolamento">${icon("flask", { size: 12 })} ${nCult} · + Isolar</button>`);
         } else {
           bits.push(`<button type="button" class="link-btn" data-isolate="${esc(c.id)}" title="Iniciar isolamento de cultura na BOD 25 °C" style="font-size:12px;">+ Isolar cultura</button>`);
         }
@@ -518,23 +534,25 @@ const COLL_COLS = {
       key: "photographed", label: "Foto", type: "txt", sortVal: c => (c.photographed === "sim" ? "1" : ""),
       cell: c => {
         const url = photoUrl(c), marcado = c.photographed === "sim";
-        if (!url || !isSafeHttpUrl(url)) return marcado ? "📷" : "—";
+        if (!url || !isSafeHttpUrl(url)) {
+          return marcado ? `<span title="Fotografada" style="display:inline-flex;align-items:center;color:var(--ink-2);">${icon("camera", { size: 15 })}</span>` : "—";
+        }
         const dica = isSafeHttpUrl(c.photos) ? "Abrir a pasta de fotos no Drive" : `Procurar “${c.code}” no Google Drive`;
-        return `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(dica)}"
-          style="text-decoration:none;">${marcado ? "📷" : "🔍"}</a>`;
+        return `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(dica)}" aria-label="${esc(dica)}"
+          style="display:inline-flex;align-items:center;color:${marcado ? "var(--accent)" : "var(--muted)"};text-decoration:none;">${icon(marcado ? "camera" : "search", { size: 15 })}</a>`;
       },
     },
   ],
   ext: [
     {
       key: "collection", label: "Coleção / Catálogo", type: "nat",
-      cell: s => `<span style="font-weight:650; white-space:nowrap;">${esc(s.collection || "—")}</span>`
+      cell: s => `<span class="code-mono" style="white-space:nowrap;">${esc(s.collection || "—")}</span>`
         + (s.catalogNumber ? `<div class="coords">${esc(s.catalogNumber)}</div>` : "")
         + (s.typeStatus && normTxt(s.typeStatus) !== "material adicional"
           ? `<div style="margin-top:2px;"><span class="badge b-blue"><i></i>${esc(s.typeStatus)}</span></div>` : ""),
     },
     { key: "source", label: "Fonte", type: "txt", cell: s => esc(s.source || "—") },
-    { key: "currentId", label: "ID atual", type: "txt", cell: s => `<i>${esc(s.currentId || "—")}</i>` },
+    { key: "currentId", label: "ID atual", type: "txt", cell: s => (s.currentId ? `<em class="sp-name">${esc(s.currentId)}</em>` : "—") },
     { key: "host", label: "Hospedeiro", type: "txt", cell: s => esc(s.host || "—") },
     { key: "hostGroup", label: "Grupo", type: "txt", cell: s => esc(s.hostGroup || "—") },
     { key: "locality", label: "Localidade", type: "txt", cell: s => `${esc(s.locality || "—")}${(s.lat || s.lon) ? `<div class="coords">${esc(s.lat)}, ${esc(s.lon)}</div>` : ""}` },
@@ -790,7 +808,9 @@ function atualizarBotaoQualidade(force = false) {
     }
     qualBtnCache = { rev, collsLen: colls.length, samplesLen: samples.length, erros };
   }
-  b.textContent = erros ? `⚠ Qualidade · ${erros}` : "Qualidade";
+  b.innerHTML = erros
+    ? `<span>Qualidade</span><span class="qual-pill">${erros}</span>`
+    : "Qualidade";
   b.title = erros ? `${erros} ${erros === 1 ? "problema provável" : "problemas prováveis"} nos dados` : "Verificar a qualidade dos dados";
 }
 
@@ -801,7 +821,7 @@ function abrirQualidade() {
         <span class="qual-nivel ${v.nivel}">${v.nivel === "erro" ? "erro" : "aviso"}</span>
         <span class="qual-rot">${esc(v.rotulo)}</span>
         <span class="qual-n">${v.n} ${v.n === 1 ? "registro" : "registros"} →</span></button>`).join("")
-    : `<div class="empty">Nenhum problema encontrado nas coletas, culturas e empréstimos. 🎉</div>`;
+    : `<div class="empty" style="display:flex;align-items:center;justify-content:center;gap:8px;">${icon("check", { size: 15 })}<span>Nenhum problema encontrado nas coletas, culturas e empréstimos.</span></div>`;
   $("#qual-modal").showModal();
 }
 
@@ -849,7 +869,7 @@ function openPrimersModal() {
             <tbody>
               ${PRIMERS_OPHIO.map((p, i) => `<tr>
                 <td style="font-weight:650; white-space:nowrap;">${esc(p.locus)}</td>
-                <td style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:nowrap;">${esc(p.primers)}</td>
+                <td style="white-space:nowrap;"><code>${esc(p.primers)}</code></td>
                 <td style="font-size:12.5px;">${esc(p.ref)}</td>
                 <td style="font-size:12.5px; color:var(--ink-2);">${esc(p.notes)}</td>
                 <td><button type="button" class="btn ghost sm" data-copy-primer="${i}">Copiar</button></td>
@@ -1007,25 +1027,6 @@ let listaVirtStart = 0;
 let listaVirtEnd = 0;
 let listaScrollRaf = 0;
 let listaScrollBoundWrap = null;
-
-function ensureCollPerfStyles() {
-  if (typeof document === "undefined" || document.getElementById("coll-perf-style")) return;
-  const st = document.createElement("style");
-  st.id = "coll-perf-style";
-  st.textContent =
-    `table.grid{table-layout:fixed;}`
-    + `table.grid th{overflow:hidden;text-overflow:ellipsis;}`
-    + `table.grid td.rownum{height:${GRID_ROW_H}px;}`
-    + `table.grid td.gcell{padding:6px 8px;height:${GRID_ROW_H}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;cursor:text;}`
-    + `table.grid td.gcell[data-editing="1"]{padding:0;overflow:visible;}`
-    + `table.grid td.gcell[data-editing="1"] input{height:${GRID_ROW_H - 1}px;}`
-    + `table.grid td.gcell.dup{box-shadow:inset 0 0 0 2px var(--warning);}`
-    + `table.grid td.gcell.gcell-ph{color:var(--muted);font-style:italic;}`
-    + `table.grid td.gcell-ro{padding:4px 8px;height:${GRID_ROW_H}px;vertical-align:middle;white-space:nowrap;overflow:hidden;}`
-    + `table.grid tr.gvirt-sp td,table.tbl tr.lvirt-sp td{padding:0;border:0;background:transparent!important;}`
-    + `table.tbl.lvirt thead th{position:sticky;top:0;z-index:2;background:var(--surface-1);}`;
-  document.head?.appendChild(st);
-}
 
 function clearSearchDebounce() {
   if (searchDebounceTimer !== null) {
@@ -1346,7 +1347,6 @@ function syncGridDupCells(oldK, newK) {
 }
 
 function renderGrid(rows, cols, sort) {
-  ensureCollPerfStyles();
   const wrapAntigo = $("#coll-grid .grid-wrap");
   const rolagem = wrapAntigo ? { top: wrapAntigo.scrollTop, left: wrapAntigo.scrollLeft } : null;
   if (!gridFoco && gridActiveEditor && !gridActiveEditor.isNew) {
@@ -1549,7 +1549,6 @@ function bindListaScroll(wrap) {
 }
 
 export function renderColl() {
-  ensureCollPerfStyles();
   const isCult = collSub === "cult";
   const mine = collSub === "mine";
   if (mine) listaDups = codigosDuplicados();
@@ -1576,6 +1575,8 @@ export function renderColl() {
   setHidden("#btn-etq", isCult);
   setHidden("#btn-csv-coll", isCult);
   setHidden("#btn-dwc", isCult);
+  setHidden("#coll-tools-menu .menu-sep", isCult);
+  setHidden("#coll-tools-menu", false);
   setHidden("#btn-add-cult", !isCult);
   setHidden("#coll-cultures", !isCult);
 
@@ -1880,6 +1881,7 @@ function openNewCollectionModal({ forceCampo = false } = {}) {
     dirtyLists: ["collections"],
     saveViews: ["coll", "dash", "mapa", "trip"],
     onOpen: wrap => {
+      decorateModalButtons(wrap);
       wireTripPrefill(wrap);
       if (campo || hasLast) {
         const resumo = [last.locality || resolvedLastSite, last.date].filter(Boolean).join(" · ");
@@ -1952,6 +1954,7 @@ export function openRecord(kind, id) {
     dirtyLists: [lista],
     saveViews: ["coll", "dash", "mapa", "trip"],
     onOpen: wrap => {
+      decorateModalButtons(wrap);
       if (!mine) return;
       wireTripPrefill(wrap);
       const cults = culturesForCollection(id);
@@ -1997,6 +2000,8 @@ export function setCollSub(sub) {
   collSub = (sub === "ext" || sub === "cult") ? sub : "mine";
   gridSel.clear();
   gridAncora = null;
+  const toolsMenu = $("#coll-tools-menu");
+  if (toolsMenu) toolsMenu.open = false;
 }
 
 export function setCollFilter(filtro, { view, sub } = {}) {
@@ -2327,6 +2332,7 @@ export function initColl() {
         title: "Nova amostra de coleção",
         fields: sampleFields(),
         onAction: makeModalAction(null),
+        onOpen: wrap => decorateModalButtons(wrap),
         dirtyLists: ["samples"],
         saveViews: ["coll", "dash"],
         onSave: d => {

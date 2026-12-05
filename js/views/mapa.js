@@ -48,6 +48,7 @@ import {
 } from "../state.js";
 import {
   $,
+  icon,
   markDirty,
   registerView,
   renderDirty,
@@ -68,6 +69,7 @@ const BIOGEOG_MAP = new Map(BIOGEOG_INTERFLUVES.map(b => [b.id, b.shortLabel]));
 let mapaSoHemiptera = lsGet(PREF_MAPA_HEMI) !== "todos";
 let mapaGradeVazia = false;
 let mapaMostrarLacunas = true;
+let mapaFundo = lsGet(PREF_MAPA_FUNDO) || "satelite";
 
 let leafletPronto = null;
 let mapa = null;
@@ -128,20 +130,28 @@ function siteStageForMap(s, n) {
   return eff;
 }
 
-/* Cores por estágio (sempre via L.circleMarker / L.circle — nunca PNGs padrão do Leaflet):
- * - Amostrada (n > 0): verde #0ca30c
- * - Candidato de lacuna (stage === "candidato" e n === 0): roxo #7c3aed
- * - Planejada / licença pedida / acesso aberto / agendada (ou legado plan === "planejada"): azul #3987e5
- * - Outras sem coleta: cinza #898781 */
+/* Cores botânicas por estágio (sempre via L.circleMarker / L.circle — nunca PNGs padrão):
+ * - Amostrada (n > 0): musgo #1f5c44 (#2e8b57 sobre satélite para contraste nítido)
+ * - Candidato de lacuna (stage === "candidato" e n === 0): ocre esporo #a86820 (#d69b52 sobre satélite)
+ * - Planejada / licença pedida / acesso aberto / agendada (ou legado plan === "planejada"): verde-petróleo #2b7a78
+ * - Outras sem coleta: ardósia #898781 */
+function corAmostradaMapa() {
+  return mapaFundo === "satelite" ? "#2e8b57" : "#1f5c44";
+}
+
+function corCandidatoMapa() {
+  return mapaFundo === "satelite" ? "#d69b52" : "#a86820";
+}
+
 function siteCorMapa(s, n, stage) {
-  if (n > 0) return "#0ca30c";
-  if (stage === "candidato") return "#7c3aed";
-  if (PLANNED_STAGES.has(stage) || (!s.stage && s.plan === "planejada")) return "#3987e5";
+  if (n > 0) return corAmostradaMapa();
+  if (stage === "candidato") return corCandidatoMapa();
+  if (PLANNED_STAGES.has(stage) || (!s.stage && s.plan === "planejada")) return "#2b7a78";
   return "#898781";
 }
 
 function stageBadgeHtml(stage) {
-  const meta = STAGE_MAP.get(stage) || { label: stage || "Mapeando", color: "#64748b" };
+  const meta = STAGE_MAP.get(stage) || { label: stage || "Mapeando", color: "#6c756e" };
   return `<span class="badge"><i style="background:${esc(meta.color)}"></i>${esc(meta.label)}</span>`;
 }
 
@@ -193,17 +203,16 @@ function renderLacunas() {
   const el = $("#lacunas-lista");
   if (!el) return;
   el.innerHTML = lacunasAtuais.length
-    ? `<div class="imp-note">Células da Amazônia ainda sem coleta nem viagem planejada, ordenadas pela distância até a área já amostrada
-        mais próxima e pelo acesso (rio grande ou cidade por perto). Salve como <b>candidato</b> para priorizar sem inflar a cobertura planejada, ou planeje uma viagem direto.</div>`
+    ? `<div class="hint" style="margin-bottom:4px;">Células sem coleta nem viagem, priorizadas por distância e acesso fluvial/urbano.</div>`
       + lacunasAtuais.map((l, i) => `<div class="lacuna-item">
         <span class="lacuna-num">${i + 1}</span>
         <div class="lacuna-txt">
           <b>${esc(nomeLacunaCap(l))}</b> · <button type="button" class="link-btn" data-ver-lacuna="${i}">Ver no mapa</button>
           ${descreverLacuna(l)}
         </div>
-        <button type="button" class="btn ghost sm" data-salvar-candidato-lacuna="${i}">+ Salvar como candidato</button>
-        <button type="button" class="btn primary sm" data-planejar-lacuna="${i}">Planejar viagem aqui</button></div>`).join("")
-    : `<div class="empty">Sem lacunas para sugerir nesta grade.</div>`;
+        <button type="button" class="btn ghost sm" data-salvar-candidato-lacuna="${i}" title="Salvar como candidato (não infla a cobertura planejada)">+ Candidato</button>
+        <button type="button" class="btn primary sm" data-planejar-lacuna="${i}">Planejar</button></div>`).join("")
+    : `<div class="fila-empty">Sem lacunas para sugerir nesta grade.</div>`;
 }
 
 function renderResumoMapa(cob, contagem, scores, stages) {
@@ -212,12 +221,29 @@ function renderResumoMapa(cob, contagem, scores, stages) {
   const pct = cob.nAmaz ? (100 * cob.nColetadas / cob.nAmaz) : 0;
   const br = (n, d) => n.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
   const nCandidatos = state.sites.filter(s => (contagem.get(s.id) || 0) === 0 && stages.get(s.id) === "candidato").length;
+  const tamTxt = br(cob.tam, cob.tam < 1 ? (cob.tam === 0.25 ? 2 : 1) : 0);
 
   $("#mapa-resumo").innerHTML = `
-    <div class="mapa-num"><b>${cob.nColetadas}</b><span>${cob.nColetadas === 1 ? "célula com coleta" : "células com coleta"}</span></div>
-    <div class="mapa-num"><b>${br(pct, pct < 1 && pct > 0 ? 2 : 1)}%</b><span>da Amazônia coberta (células de ${br(cob.tam, cob.tam < 1 ? (cob.tam === 0.25 ? 2 : 1) : 0)}°, ${cob.nAmaz.toLocaleString("pt-BR")} no total)</span></div>
-    <div class="mapa-num"><b>${cob.nPlanejadas}</b><span>${cob.nPlanejadas === 1 ? "célula só planejada" : "células só planejadas"} · ${nCandidatos} ${nCandidatos === 1 ? "candidato" : "candidatos"} (fora da %)</span></div>
-    <div class="mapa-num"><b>${noMapa}/${total.length}</b><span>${mapaSoHemiptera ? "espécimes em Hemiptera" : "coletas"} localizáveis no mapa</span></div>`;
+    <div class="metric-cell">
+      <span class="label">${cob.nColetadas === 1 ? "Célula com coleta" : "Células com coleta"}</span>
+      <span class="value">${cob.nColetadas}</span>
+      <span class="note">grade de ${tamTxt}° na Amazônia</span>
+    </div>
+    <div class="metric-cell">
+      <span class="label">Cobertura Amazônia</span>
+      <span class="value">${br(pct, pct < 1 && pct > 0 ? 2 : 1)}%</span>
+      <span class="note">${cob.nColetadas} de ${cob.nAmaz.toLocaleString("pt-BR")} células do bioma</span>
+    </div>
+    <div class="metric-cell">
+      <span class="label">Planejadas &amp; candidatos</span>
+      <span class="value">${cob.nPlanejadas}</span>
+      <span class="note">${cob.nPlanejadas === 1 ? "só planejada" : "só planejadas"} · ${nCandidatos} ${nCandidatos === 1 ? "candidato" : "candidatos"} (fora da %)</span>
+    </div>
+    <div class="metric-cell">
+      <span class="label">Localizáveis no mapa</span>
+      <span class="value">${noMapa}/${total.length}</span>
+      <span class="note">${mapaSoHemiptera ? "espécimes em Hemiptera" : "coletas"} com coordenada</span>
+    </div>`;
 
   const sites = [...state.sites].sort((a, b) =>
     (contagem.get(b.id) || 0) - (contagem.get(a.id) || 0)
@@ -230,7 +256,7 @@ function renderResumoMapa(cob, contagem, scores, stages) {
     return r;
   };
   $("#sites-tabela").innerHTML = sites.length
-    ? `<tr><th>Localidade</th><th>Estágio</th><th class="num">Prioridade</th><th class="num">${mapaSoHemiptera ? "Hemiptera" : "Coletas"}</th><th class="num">Raio</th><th></th></tr>`
+    ? `<thead><tr><th>Localidade</th><th>Estágio</th><th class="num">Prioridade</th><th class="num">${mapaSoHemiptera ? "Hemiptera" : "Coletas"}</th><th class="num">Raio</th><th></th></tr></thead><tbody>`
       + sites.map(s => {
         const n = contagem.get(s.id) || 0;
         const stage = stages.get(s.id) || siteStageForMap(s, n);
@@ -244,25 +270,29 @@ function renderResumoMapa(cob, contagem, scores, stages) {
         const sitExtra = prox
           ? `<div class="coords" style="margin-top:3px;">viagem ${prox.start ? fmtDate(prox.start) : "sem data"}</div>`
           : "";
+        const countHtml = n > 0
+          ? `<button type="button" class="link-btn" data-coletas-site="${esc(s.id)}" title="Ver coletas desta localidade">${n}</button>`
+          : `${n}`;
         return `<tr>
           <td>
             <button type="button" class="link-btn" data-dossier-site="${esc(s.id)}" style="text-align:left;color:var(--ink-1);">${esc(s.name)}</button>
             ${bioLbl ? ` <span class="tag-chip" style="margin-left:4px;">${esc(bioLbl)}</span>` : ""}
             ${s.aliases ? `<div class="coords">${esc(s.aliases)}</div>` : ""}
-            ${semCoord ? `<div class="coords">⚠ sem coordenada</div>` : `<div class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)}</div>`}
+            ${semCoord
+              ? `<div class="coords" style="display:inline-flex;align-items:center;gap:4px;color:var(--ochre);">${icon("alert", { size: 12 })} sem coordenada</div>`
+              : `<div class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)}</div>`}
           </td>
           <td>${stageBadgeHtml(stage)}${sitExtra}</td>
           <td class="num">${n === 0 ? scorePillHtml(sc) : `<span class="coords">—</span>`}</td>
-          <td class="num">${n}${ligadas ? `<div class="coords">${esc(ligadas)}</div>` : ""}</td>
+          <td class="num">${countHtml}${ligadas ? `<div class="coords">${esc(ligadas)}</div>` : ""}</td>
           <td class="num">${+s.radius || SITE_RAIO_PADRAO} km</td>
           <td class="num" style="white-space:nowrap;">
             <button type="button" class="btn ghost sm" data-dossier-site="${esc(s.id)}">Dossiê</button>
             <button type="button" class="btn ghost sm" data-ir-site="${esc(s.id)}" ${semCoord ? "disabled" : ""}>Mapa</button>
-            ${n > 0 ? `<button type="button" class="btn ghost sm" data-coletas-site="${esc(s.id)}">Ver coletas</button>` : ""}
             <button type="button" class="btn ghost sm" data-editar-site="${esc(s.id)}">Editar</button>
           </td></tr>`;
-      }).join("")
-    : `<tr><td class="empty" style="border:0">Nenhuma localidade ainda — use “+ Localidade”, clique no mapa ou carregue os modelos em Campo &amp; Viagens.</td></tr>`;
+      }).join("") + `</tbody>`
+    : `<tbody><tr><td class="fila-empty" style="border:0;padding:4px 0;">Nenhuma localidade ainda — use “+ Localidade”, clique no mapa ou carregue modelos em Campo &amp; Viagens.</td></tr></tbody>`;
 
   const cbHemi = $("#mapa-filtro-hemi");
   if (cbHemi) cbHemi.checked = !mapaSoHemiptera;
@@ -275,6 +305,7 @@ export function desenharDadosMapa() {
   camadasDados.clearLayers();
   const cob = calcularCobertura();
   const t = cob.tam;
+  const corColetada = corAmostradaMapa();
   const ret = (k, estilo, dica) => {
     const [i, j] = k.split(",").map(Number);
     const r = window.L.rectangle([[i * t, j * t], [(i + 1) * t, (j + 1) * t]], { ...estilo, weight: 0.6 });
@@ -282,8 +313,8 @@ export function desenharDadosMapa() {
     camadasDados.addLayer(r);
   };
   if (mapaGradeVazia) cob.amaz.forEach(k => { if (!cob.coletadas.has(k) && !cob.planejadas.has(k)) ret(k, { color: "#898781", fillOpacity: 0, opacity: 0.35, interactive: false }); });
-  cob.planejadas.forEach(k => ret(k, { color: "#3987e5", fillColor: "#3987e5", fillOpacity: 0.35 }, "Célula planejada (sem coletas ainda)"));
-  cob.coletadas.forEach((n, k) => ret(k, { color: "#0ca30c", fillColor: "#0ca30c", fillOpacity: 0.45 }, `${n} ${n === 1 ? "coleta" : "coletas"} nesta célula`));
+  cob.planejadas.forEach(k => ret(k, { color: "#2b7a78", fillColor: "#2b7a78", fillOpacity: 0.36 }, "Célula planejada (sem coletas ainda)"));
+  cob.coletadas.forEach((n, k) => ret(k, { color: corColetada, fillColor: corColetada, fillOpacity: 0.44 }, `${n} ${n === 1 ? "coleta" : "coletas"} nesta célula`));
 
   // localidades: círculo do raio + ponto central com cor por estágio; clique abre Dossiê
   const contagem = contagemPorSite();
@@ -309,13 +340,13 @@ export function desenharDadosMapa() {
       color: cor,
       weight: 1.5,
       dashArray: isCand ? "5 4" : null,
-      fillOpacity: isCand ? 0.10 : 0.08,
+      fillOpacity: isCand ? 0.11 : 0.08,
       interactive: false,
     }));
 
     const m = window.L.circleMarker(ps, {
       radius: isCand ? 6.5 : 7,
-      color: "#ffffff",
+      color: "#fcfbf7",
       weight: 2,
       fillColor: cor,
       fillOpacity: 1,
@@ -338,7 +369,7 @@ export function desenharDadosMapa() {
   coletasDoMapa().forEach(c => {
     const pc = coordPar(c.lat, c.lon);
     if (!pc) return;
-    const d = window.L.circleMarker(pc, { radius: 4, color: "#1a1a19", weight: 1, fillColor: ehHemiptera(c) ? "#e87ba4" : "#fcfcfb", fillOpacity: 1 });
+    const d = window.L.circleMarker(pc, { radius: 4, color: "#1a201c", weight: 1, fillColor: ehHemiptera(c) ? "#c25c35" : "#fcfbf7", fillOpacity: 1 });
     d.bindTooltip(`${esc(c.code || "")} · ${esc(c.currentId || "sem ID")}${c.host ? " · " + esc(c.host) : ""}`, { direction: "top" });
     camadasDados.addLayer(d);
   });
@@ -348,8 +379,8 @@ export function desenharDadosMapa() {
     const m = window.L.marker([l.lat, l.lon], { icon: window.L.divIcon({ className: "lacuna-icone", html: `<span>${i + 1}</span>`, iconSize: [24, 24] }) });
     m.bindPopup(`<div class="pop"><b>Lacuna ${i + 1} — ${esc(nomeLacunaCap(l))}</b>${descreverLacuna(l)}
       <div style="display:flex;flex-wrap:wrap;gap:4px;">
-        <button type="button" class="btn primary sm" data-salvar-candidato-lacuna="${i}">+ Salvar como candidato</button>
-        <button type="button" class="btn ghost sm" data-planejar-lacuna="${i}">Planejar viagem aqui</button>
+        <button type="button" class="btn primary sm" data-salvar-candidato-lacuna="${i}">+ Candidato</button>
+        <button type="button" class="btn ghost sm" data-planejar-lacuna="${i}">Planejar</button>
       </div></div>`);
     camadasDados.addLayer(m);
   });
@@ -405,16 +436,18 @@ export async function iniciarMapa() {
     const ruas = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
       { maxZoom: 18, attribution: "© colaboradores do OpenStreetMap" });
     const nenhum = L.layerGroup();
-    const fundo = lsGet(PREF_MAPA_FUNDO) || "satelite";
-    ({ satelite, ruas, nenhum }[fundo] || satelite).addTo(mapa);
+    mapaFundo = lsGet(PREF_MAPA_FUNDO) || "satelite";
+    ({ satelite, ruas, nenhum }[mapaFundo] || satelite).addTo(mapa);
     const base = { "Satélite": satelite, "Ruas (OpenStreetMap)": ruas, "Sem fundo (offline)": nenhum };
     L.control.layers(base, null, { position: "topright", collapsed: true }).addTo(mapa);
     mapa.on("baselayerchange", e => {
       const k = e.layer === ruas ? "ruas" : e.layer === nenhum ? "nenhum" : "satelite";
+      mapaFundo = k;
       lsSet(PREF_MAPA_FUNDO, k);
       $("#mapa-area").classList.toggle("fundo-claro", k !== "satelite");
+      desenharDadosMapa();
     });
-    $("#mapa-area").classList.toggle("fundo-claro", fundo !== "satelite");
+    $("#mapa-area").classList.toggle("fundo-claro", mapaFundo !== "satelite");
     L.control.scale({ imperial: false, position: "bottomleft" }).addTo(mapa);
     mapa.attributionControl.addAttribution("Bioma: IBGE, RESOLVE 2017 · Limites: RAISG · Rios: Natural Earth");
 
@@ -423,10 +456,10 @@ export async function iniciarMapa() {
     L.geoJSON(g.estados, { style: { color: "#c3c2b7", weight: 0.6, dashArray: "3 3", fill: false, opacity: 0.6 }, interactive: false }).addTo(mapa);
     L.geoJSON(g.paises, { style: { color: "#e1e0d9", weight: 1.2, fill: false, opacity: 0.85 }, interactive: false }).addTo(mapa);
     L.geoJSON(g.rios, {
-      style: f => ({ color: "#5598e7", weight: f.properties.r <= 4 ? 2.2 : f.properties.r <= 7 ? 1.4 : 0.9, opacity: 0.9 }),
+      style: f => ({ color: "#4a8999", weight: f.properties.r <= 4 ? 2.2 : f.properties.r <= 7 ? 1.4 : 0.9, opacity: 0.88 }),
       onEachFeature: (f, l) => f.properties.n && l.bindTooltip(f.properties.n, { sticky: true }),
     }).addTo(mapa);
-    L.geoJSON(g.limite, { style: { color: "#fab219", weight: 2.2, fillColor: "#fab219", fillOpacity: 0.06 }, interactive: false }).addTo(mapa);
+    L.geoJSON(g.limite, { style: { color: "#d69b52", weight: 2.2, fillColor: "#d69b52", fillOpacity: 0.06 }, interactive: false }).addTo(mapa);
     camadasDados = L.layerGroup().addTo(mapa);
 
     // clique ou clique direito no mapa: oferece salvar candidato, planejar viagem ou criar localidade
@@ -435,8 +468,8 @@ export async function iniciarMapa() {
       const lat = e.latlng.lat.toFixed(5), lon = e.latlng.lng.toFixed(5);
       L.popup().setLatLng(e.latlng).setContent(`<div class="pop"><b>${lat}, ${lon}</b>
         <div style="display:flex;flex-wrap:wrap;gap:4px;">
-          <button type="button" class="btn primary sm" data-salvar-candidato-coord="${lat},${lon}">+ Salvar como candidato</button>
-          <button type="button" class="btn ghost sm" data-planejar-coord="${lat},${lon}">Planejar viagem aqui</button>
+          <button type="button" class="btn primary sm" data-salvar-candidato-coord="${lat},${lon}">+ Candidato</button>
+          <button type="button" class="btn ghost sm" data-planejar-coord="${lat},${lon}">Planejar</button>
           <button type="button" class="btn ghost sm" data-nova-site="${lat},${lon}">+ Localidade</button>
         </div></div>`).openOn(mapa);
     };
@@ -624,7 +657,7 @@ export function initMapa() {
     navigator.geolocation.getCurrentPosition(p => {
       const ll = [p.coords.latitude, p.coords.longitude];
       if (marcadorEu) marcadorEu.remove();
-      marcadorEu = window.L.circleMarker(ll, { radius: 8, color: "#ffffff", weight: 3, fillColor: "#e34948", fillOpacity: 1 })
+      marcadorEu = window.L.circleMarker(ll, { radius: 8, color: "#fcfbf7", weight: 3, fillColor: "#c25c35", fillOpacity: 1 })
         .bindTooltip(`Você (±${Math.round(p.coords.accuracy)} m)`, { permanent: false });
       marcadorEu.addTo(camadasDados);
       mapa.setView(ll, Math.max(mapa.getZoom(), 11));

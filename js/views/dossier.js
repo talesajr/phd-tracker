@@ -59,11 +59,13 @@ import {
   $,
   capturarGPS,
   confirmDialog,
+  icon,
   markDirty,
   openModal,
   renderDirty,
   switchView,
   toast,
+  tripTypeIcon,
 } from "../ui.js";
 import { setCollFilter, setCollSub } from "./coll.js";
 
@@ -505,7 +507,7 @@ export function buildAcademicBusyMonths(year) {
       const val = year * 12 + m;
       if (val >= sY * 12 + sM && val <= eY * 12 + eM) {
         const ym = `${year}-${String(m).padStart(2, "0")}`;
-        const tag = TRIP_TYPES[t.type]?.split(" ")[1] || "Viagem";
+        const tag = TRIP_TYPES[t.type] || "Viagem";
         addReason(ym, `${tag}: ${t.title}`);
       }
     }
@@ -688,7 +690,7 @@ function closeDossierModal() {
 
 async function triggerFieldPdfDownload(btn, target, mode) {
   if (!target || btn?.disabled) return;
-  const prevText = btn ? btn.textContent : "";
+  const prevHtml = btn ? btn.innerHTML : "";
   if (btn) {
     btn.disabled = true;
     btn.textContent = "Gerando PDF…";
@@ -704,7 +706,7 @@ async function triggerFieldPdfDownload(btn, target, mode) {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = prevText;
+      btn.innerHTML = prevHtml;
     }
   }
 }
@@ -1044,16 +1046,24 @@ function readRateCardForm(base = {}) {
 
 function updateRateCardPreview(rc) {
   const box = $("#dossier-rate-preview");
-  if (!box) return;
+  const sumEl = $("#dossier-rate-summary");
+  if (!box && !sumEl) return;
   const usdBrl = getUsdBrl();
   const days = 4;
   const team = Number(rc.defaultTeam) || 2;
   const items = buildBudgetFromRateCard(rc, days, team);
   const totalBrl = items.reduce((s, it) => s + it.plannedBrl, 0);
   const totalUsd = totalBrl / usdBrl;
-  box.innerHTML = totalBrl > 0
-    ? `<span>Simulação rápida (<b>${days} dias · ${team} pessoas</b>): <b>${fmtBrl(totalBrl)}</b> · <b>${fmtUsd(totalUsd)}</b> <span class="coords">(US$ 1 = R$ ${usdBrl.toFixed(2).replace(".", ",")})</span></span>`
-    : `<span class="coords">Preencha os custos unitários acima para simular uma expedição de 4 dias.</span>`;
+  if (sumEl) {
+    sumEl.textContent = totalBrl > 0
+      ? `${fmtBrl(totalBrl)} (${fmtUsd(totalUsd)}) · ${days}d · ${team} pess.`
+      : "Sem custos definidos";
+  }
+  if (box) {
+    box.innerHTML = totalBrl > 0
+      ? `<span>Simulação rápida (<b>${days} dias · ${team} pessoas</b>): <b>${fmtBrl(totalBrl)}</b> · <b>${fmtUsd(totalUsd)}</b> <span class="coords">(US$ 1 = R$ ${usdBrl.toFixed(2).replace(".", ",")})</span></span>`
+      : `<span class="coords">Preencha os custos unitários acima para simular uma expedição de 4 dias.</span>`;
+  }
 }
 
 function renderSiteDossierContent(site, year) {
@@ -1072,9 +1082,17 @@ function renderSiteDossierContent(site, year) {
   const busyMonths = buildAcademicBusyMonths(year);
   const years = [2026, 2027, 2028, 2029, 2030];
 
+  const usdBrl = getUsdBrl();
+  const simDays = 4;
+  const simTeam = Number(rc.defaultTeam) || 2;
+  const simTotalBrl = buildBudgetFromRateCard(rc, simDays, simTeam).reduce((s, it) => s + it.plannedBrl, 0);
+  const simSummaryText = simTotalBrl > 0
+    ? `${fmtBrl(simTotalBrl)} (${fmtUsd(simTotalBrl / usdBrl)}) · ${simDays}d · ${simTeam} pess.`
+    : "Sem custos definidos";
+
   const habLabels = (Array.isArray(site.habitats) ? site.habitats : []).map(id => {
     const h = HABITATS.find(x => x.id === id);
-    return h ? `<span class="tag-chip ${h.priorityGap ? "gap" : ""}">${esc(h.shortLabel)}${h.priorityGap ? " ★" : ""}</span>` : "";
+    return h ? `<span class="tag-chip${h.priorityGap ? " gap" : ""}"${h.priorityGap ? ' title="Habitat prioritário (lacuna)"' : ""}>${esc(h.shortLabel)}</span>` : "";
   }).filter(Boolean).join("");
 
   const accLabels = (Array.isArray(site.accessModes) ? site.accessModes : []).map(id => {
@@ -1094,10 +1112,10 @@ function renderSiteDossierContent(site, year) {
         <span class="badge"><i style="background:${stageObj.color}"></i>${esc(stageObj.label)}</span>
         ${stats.totalHemi === 0 ? `<span class="score-pill" title="${esc(Object.values(score.breakdown).map(b => `${b.score}/${b.max}: ${b.reason}`).join(" | "))}">Prioridade ${score.total}/100</span>` : ""}
         ${site.stateCountry ? `<span>${esc(site.stateCountry)}</span>` : ""}
-        ${ps ? `<span class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)} · raio ${+site.radius || SITE_RAIO_PADRAO} km</span>` : `<span class="coords">⚠ sem coordenada</span>`}
+        ${ps ? `<span class="coords">${ps[0].toFixed(4)}, ${ps[1].toFixed(4)} · raio ${+site.radius || SITE_RAIO_PADRAO} km</span>` : `<span class="coords" style="display:inline-flex; align-items:center; gap:4px; color:var(--ochre);">${icon("alert", { size: 12 })} sem coordenada</span>`}
       </div>
     </div>
-    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">✕</button>`;
+    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">${icon("x", { size: 15 })}</button>`;
 
   // Seção 2: Roteiro de autorização + licenças
   const playbookHtml = playbook ? `
@@ -1194,28 +1212,33 @@ function renderSiteDossierContent(site, year) {
     </section>
 
     <!-- 3. Tabela de Custos Base (Rate Card) -->
-    <section class="dossier-sec">
-      <div class="dossier-sec-head">
-        <h4>3. Tabela de Custos Base (Rate Card — R$)</h4>
-        <button type="button" class="btn ghost sm" data-save-ratecard>Salvar tabela de custos</button>
+    <details class="calm-details" id="dossier-rate-details">
+      <summary style="flex-wrap:wrap;">
+        <span>3. Tabela de Custos Base (Rate Card — R$)</span>
+        <span class="coords" id="dossier-rate-summary" style="margin-left:auto; margin-right:6px;">${esc(simSummaryText)}</span>
+      </summary>
+      <div class="calm-details-body">
+        <div class="rate-grid" id="dossier-rate-form">
+          <div class="field"><label>Combustível / carro (viagem)</label><input name="groundPerTrip" inputmode="decimal" value="${esc(rc.groundPerTrip ?? "")}"></div>
+          <div class="field"><label>Aluguel 4x4 (/dia)</label><input name="groundPerDay" inputmode="decimal" value="${esc(rc.groundPerDay ?? "")}"></div>
+          <div class="field"><label>Barco / traslado (viagem)</label><input name="boatPerTrip" inputmode="decimal" value="${esc(rc.boatPerTrip ?? "")}"></div>
+          <div class="field"><label>Voadeira + 2T (/dia)</label><input name="boatPerDay" inputmode="decimal" value="${esc(rc.boatPerDay ?? "")}"></div>
+          <div class="field"><label>Aéreo (/pessoa)</label><input name="airPerPerson" inputmode="decimal" value="${esc(rc.airPerPerson ?? "")}"></div>
+          <div class="field"><label>Parabotânico / mateiro (/dia)</label><input name="guidePerDay" inputmode="decimal" value="${esc(rc.guidePerDay ?? "")}"></div>
+          <div class="field"><label>Alimentação (/pess·dia)</label><input name="foodPerPersonDay" inputmode="decimal" value="${esc(rc.foodPerPersonDay ?? "")}"></div>
+          <div class="field"><label>Alojamento / base (/pess·noite)</label><input name="lodgingPerPersonDay" inputmode="decimal" value="${esc(rc.lodgingPerPersonDay ?? "")}"></div>
+          <div class="field"><label>Consumíveis kit (viagem)</label><input name="consumablesPerTrip" inputmode="decimal" value="${esc(rc.consumablesPerTrip ?? "")}"></div>
+          <div class="field"><label>Consumíveis (/dia)</label><input name="consumablesPerDay" inputmode="decimal" value="${esc(rc.consumablesPerDay ?? "")}"></div>
+          <div class="field"><label>Taxas / seguros (viagem)</label><input name="feesPerTrip" inputmode="decimal" value="${esc(rc.feesPerTrip ?? "")}"></div>
+          <div class="field"><label>Contingência (%)</label><input name="contingencyPct" inputmode="decimal" value="${esc(rc.contingencyPct !== undefined ? Math.round(rc.contingencyPct * 100) : 10)}"></div>
+        </div>
+        <div class="rate-preview">
+          <div id="dossier-rate-preview"></div>
+          <button type="button" class="btn primary sm" data-save-ratecard>Salvar tabela de custos</button>
+        </div>
+        ${rc.notes ? `<div class="coords" style="white-space:normal">${esc(rc.notes)}</div>` : ""}
       </div>
-      <div class="rate-grid" id="dossier-rate-form">
-        <div class="field"><label>Combustível / carro (viagem)</label><input name="groundPerTrip" inputmode="decimal" value="${esc(rc.groundPerTrip ?? "")}"></div>
-        <div class="field"><label>Aluguel 4x4 (/dia)</label><input name="groundPerDay" inputmode="decimal" value="${esc(rc.groundPerDay ?? "")}"></div>
-        <div class="field"><label>Barco / traslado (viagem)</label><input name="boatPerTrip" inputmode="decimal" value="${esc(rc.boatPerTrip ?? "")}"></div>
-        <div class="field"><label>Voadeira + 2T (/dia)</label><input name="boatPerDay" inputmode="decimal" value="${esc(rc.boatPerDay ?? "")}"></div>
-        <div class="field"><label>Aéreo (/pessoa)</label><input name="airPerPerson" inputmode="decimal" value="${esc(rc.airPerPerson ?? "")}"></div>
-        <div class="field"><label>Parabotânico / mateiro (/dia)</label><input name="guidePerDay" inputmode="decimal" value="${esc(rc.guidePerDay ?? "")}"></div>
-        <div class="field"><label>Alimentação (/pess·dia)</label><input name="foodPerPersonDay" inputmode="decimal" value="${esc(rc.foodPerPersonDay ?? "")}"></div>
-        <div class="field"><label>Alojamento / base (/pess·noite)</label><input name="lodgingPerPersonDay" inputmode="decimal" value="${esc(rc.lodgingPerPersonDay ?? "")}"></div>
-        <div class="field"><label>Consumíveis kit (viagem)</label><input name="consumablesPerTrip" inputmode="decimal" value="${esc(rc.consumablesPerTrip ?? "")}"></div>
-        <div class="field"><label>Consumíveis (/dia)</label><input name="consumablesPerDay" inputmode="decimal" value="${esc(rc.consumablesPerDay ?? "")}"></div>
-        <div class="field"><label>Taxas / seguros (viagem)</label><input name="feesPerTrip" inputmode="decimal" value="${esc(rc.feesPerTrip ?? "")}"></div>
-        <div class="field"><label>Contingência (%)</label><input name="contingencyPct" inputmode="decimal" value="${esc(rc.contingencyPct !== undefined ? Math.round(rc.contingencyPct * 100) : 10)}"></div>
-      </div>
-      <div class="rate-preview" id="dossier-rate-preview"></div>
-      ${rc.notes ? `<div class="coords" style="white-space:normal">${esc(rc.notes)}</div>` : ""}
-    </section>
+    </details>
 
     <!-- 4. Calendário "Quando ir?" -->
     <section class="dossier-sec">
@@ -1230,13 +1253,13 @@ function renderSiteDossierContent(site, year) {
     <!-- 5. Raio-X de Amostragem -->
     <section class="dossier-sec">
       <div class="dossier-sec-head"><h4>5. Raio-X de Amostragem</h4></div>
-      <div class="planner-summary">
-        <div class="planner-stat"><div class="k">Espécimes Hemiptera</div><div class="v">${stats.totalHemi}</div><div class="s">${stats.totalAll !== stats.totalHemi ? `${stats.totalAll} coletas totais no sítio` : "vinculadas via siteDe()"}</div></div>
-        <div class="planner-stat"><div class="k">Culturas vivas</div><div class="v">${stats.culturesIsolated}</div><div class="s">${stats.culturesActive ? `+ ${stats.culturesActive} em andamento` : "isoladas em BOD"}</div></div>
-        <div class="planner-stat"><div class="k">GenBank / Genomas</div><div class="v">${stats.genbank} / ${stats.genomes}</div><div class="s">acessos GenBank · genomas</div></div>
+      <div class="metric-strip cols-3 planner-summary">
+        <div class="metric-cell"><div class="label">Espécimes Hemiptera</div><div class="value sm">${stats.totalHemi}</div><div class="note">${stats.totalAll !== stats.totalHemi ? `${stats.totalAll} coletas totais no sítio` : "vinculadas via siteDe()"}</div></div>
+        <div class="metric-cell"><div class="label">Culturas vivas</div><div class="value sm">${stats.culturesIsolated}</div><div class="note">${stats.culturesActive ? `+ ${stats.culturesActive} em andamento` : "isoladas em BOD"}</div></div>
+        <div class="metric-cell"><div class="label">GenBank / Genomas</div><div class="value sm">${stats.genbank} / ${stats.genomes}</div><div class="note">acessos GenBank · genomas</div></div>
       </div>
       <div class="tag-row"><span class="coords">Subordens (Hemiptera):</span>${subParts}</div>
-      ${stats.totalAll > 0 ? `<div class="tag-row"><span class="coords">Estratégia de busca:</span><span class="tag-chip">Superfície: <b>${stats.surface}</b></span><span class="tag-chip ${stats.subterranean === 0 ? "gap" : ""}">${stats.subterranean === 0 ? "⚠ 0 subterrânea (Cicadidae)" : `Solo/subterrâneo: <b>${stats.subterranean}</b>`}</span>${stats.emergent ? `<span class="tag-chip">Emergente/teneral: <b>${stats.emergent}</b></span>` : ""}${stats.surveyUnset ? `<span class="tag-chip">Sem modo: <b>${stats.surveyUnset}</b></span>` : ""}</div>` : ""}
+      ${stats.totalAll > 0 ? `<div class="tag-row"><span class="coords">Estratégia de busca:</span><span class="tag-chip">Superfície: <b>${stats.surface}</b></span><span class="tag-chip ${stats.subterranean === 0 ? "gap" : ""}">${stats.subterranean === 0 ? `${icon("alert", { size: 12 })} 0 subterrânea (Cicadidae)` : `Solo/subterrâneo: <b>${stats.subterranean}</b>`}</span>${stats.emergent ? `<span class="tag-chip">Emergente/teneral: <b>${stats.emergent}</b></span>` : ""}${stats.surveyUnset ? `<span class="tag-chip">Sem modo: <b>${stats.surveyUnset}</b></span>` : ""}</div>` : ""}
       ${tripsHtml}
     </section>
   `;
@@ -1246,7 +1269,7 @@ function renderSiteDossierContent(site, year) {
   // Footer
   $("#dossier-foot").innerHTML = `
     <button type="button" class="btn ghost left" data-dossier-close>Fechar</button>
-    <button type="button" class="btn ghost" data-site-pdf title="Baixar dossiê de campo imprimível/offline em PDF">📄 PDF Dossiê</button>
+    <button type="button" class="btn ghost" data-site-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
     <button type="button" class="btn ghost" data-site-view-coll ${stats.totalAll ? "" : "disabled"}>Ver coletas (${stats.totalAll})</button>
     <button type="button" class="btn ghost" data-site-edit>Editar sítio</button>
     <button type="button" class="btn primary" data-site-plan-trip>+ Planejar expedição aqui</button>`;
@@ -1295,11 +1318,11 @@ export function openSiteEditor(siteOrDraft = null, opts = {}) {
 
   const fields = [
     { key: "name", label: "Nome do sítio / localidade (ex.: Reserva Ducke)", required: true },
-    { key: "buscar", label: "🔎 Buscar coordenada pelo nome (OpenStreetMap)", type: "button", status: true },
+    { key: "buscar", label: "Buscar coordenada pelo nome (OpenStreetMap)", type: "button", status: true },
     { key: "aliases", label: "Outros nomes (separados por vírgula — para ligar coletas pelo texto)" },
     { key: "lat", label: "Latitude", half: true, inputmode: "decimal" },
     { key: "lon", label: "Longitude", half: true, inputmode: "decimal" },
-    { key: "gps", label: "📍 Usar o GPS do aparelho", type: "button", status: true },
+    { key: "gps", label: "Usar o GPS do aparelho", type: "button", status: true },
     { key: "radius", label: "Raio da localidade (km)", half: true, inputmode: "decimal", default: String(SITE_RAIO_PADRAO) },
     { key: "stage", label: "Estágio no pipeline", type: "select", half: true, options: SITE_STAGES.map(s => [s.id, s.label]) },
     { key: "jurisdiction", label: "Jurisdição (carrega roteiro de licenças)", type: "select", half: true, options: [["", "— Não definida —"], ...JURISDICTIONS.map(j => [j.id, j.shortLabel])] },
@@ -1376,6 +1399,18 @@ export function openSiteEditor(siteOrDraft = null, opts = {}) {
         const box = wrap.querySelector(`input[name="${k}"]`)?.closest(".checks");
         if (box) box.classList.add("checks-months");
       });
+      const buscarBtn = wrap.querySelector('[data-action="buscar"]');
+      if (buscarBtn) {
+        buscarBtn.style.whiteSpace = "normal";
+        buscarBtn.style.textAlign = "left";
+        buscarBtn.insertAdjacentHTML("afterbegin", icon("search", { size: 13 }) + " ");
+      }
+      const gpsBtn = wrap.querySelector('[data-action="gps"]');
+      if (gpsBtn) {
+        gpsBtn.style.whiteSpace = "normal";
+        gpsBtn.style.textAlign = "left";
+        gpsBtn.insertAdjacentHTML("afterbegin", icon("crosshair", { size: 13 }) + " ");
+      }
     },
     onAction: act => {
       if (act === "buscar") buscarCoordenadaNominatim();
@@ -1667,7 +1702,7 @@ export function openTripEditor(trip = null, defaults = {}) {
     },
     {
       key: "seedBudget",
-      label: "⚡ Gerar orçamento planejado pela tabela de custos do sítio ao salvar",
+      label: "Gerar orçamento do sítio ao salvar",
       type: "button",
       status: true,
     },
@@ -1704,6 +1739,14 @@ export function openTripEditor(trip = null, defaults = {}) {
     values,
     dirtyLists: ["trips"],
     saveViews: ["trip", "dash", "mapa", "fund"],
+    onOpen: wrap => {
+      const seedBtn = wrap.querySelector('[data-action="seedBudget"]');
+      if (seedBtn) {
+        seedBtn.style.whiteSpace = "normal";
+        seedBtn.style.textAlign = "left";
+        seedBtn.insertAdjacentHTML("afterbegin", icon("spark", { size: 13 }) + " ");
+      }
+    },
     onAction: act => {
       if (act !== "seedBudget") return;
       const checkedSites = [...document.querySelectorAll('#modal-fields input[name="siteIds"]:checked')].map(i => i.value);
@@ -1849,10 +1892,10 @@ function updatePlannerBudgetSummary(trip) {
     .map(([k, v]) => `<span class="tag-chip"><b>${esc(k)}</b>: ${fmtBrl(v)}</span>`).join("");
 
   el.innerHTML = `
-    <div class="planner-summary">
-      <div class="planner-stat"><div class="k">Orçamento planejado (R$)</div><div class="v">${fmtBrl(totalBrl)}</div><div class="s">${items.length} ${items.length === 1 ? "item" : "itens"} · cotação ${usdBrl.toFixed(2).replace(".", ",")}</div></div>
-      <div class="planner-stat"><div class="k">Equivalente (US$)</div><div class="v">${fmtUsd(totalUsd)}</div><div class="s">${bucketObj ? `Rubrica: ${esc(bucketObj.label)}` : "Estimativa de planejamento"}</div></div>
-      <div class="planner-stat"><div class="k">Por pessoa / dia</div><div class="v">${fmtBrl(totalBrl / Math.max(1, (Number(trip.days) || 1) * (Number(trip.teamSize) || 1)))}</div><div class="s">${Number(trip.days) || 1}d · ${Number(trip.teamSize) || 1} pessoa(s)</div></div>
+    <div class="metric-strip cols-3 planner-summary">
+      <div class="metric-cell"><div class="label">Orçamento planejado (R$)</div><div class="value sm">${fmtBrl(totalBrl)}</div><div class="note">${items.length} ${items.length === 1 ? "item" : "itens"} · cotação ${usdBrl.toFixed(2).replace(".", ",")}</div></div>
+      <div class="metric-cell"><div class="label">Equivalente (US$)</div><div class="value sm">${fmtUsd(totalUsd)}</div><div class="note">${bucketObj ? `Rubrica: ${esc(bucketObj.label)}` : "Estimativa de planejamento"}</div></div>
+      <div class="metric-cell"><div class="label">Por pessoa / dia</div><div class="value sm">${fmtBrl(totalBrl / Math.max(1, (Number(trip.days) || 1) * (Number(trip.teamSize) || 1)))}</div><div class="note">${Number(trip.days) || 1}d · ${Number(trip.teamSize) || 1} pessoa(s)</div></div>
     </div>
     ${srcPills ? `<div class="tag-row" style="margin-top:8px;"><span class="coords">Por fonte:</span>${srcPills}</div>` : ""}`;
 }
@@ -1869,7 +1912,7 @@ function renderTripPlannerContent(trip, activeTab) {
 
   $("#dossier-head").innerHTML = `
     <div class="dossier-title-wrap">
-      <h3>${TRIP_TYPES[trip.type]?.split(" ")[0] || "📌"} ${esc(trip.title)}</h3>
+      <h3 style="display:flex; align-items:center; gap:8px;">${tripTypeIcon(trip.type, { size: 17 })}<span>${esc(trip.title)}</span></h3>
       <div class="sub">
         <span class="badge ${stCls}"><i></i>${esc(stLbl)}</span>
         ${bucketObj ? `<span class="tag-chip">${esc(bucketObj.label)}</span>` : ""}
@@ -1877,7 +1920,7 @@ function renderTripPlannerContent(trip, activeTab) {
         <span class="coords">${Number(trip.days) || 1}d · ${Number(trip.teamSize) || 1} pess.</span>
       </div>
     </div>
-    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">✕</button>`;
+    <button type="button" class="modal-close" data-dossier-close aria-label="Fechar">${icon("x", { size: 15 })}</button>`;
 
   const tabBar = `
     <div class="seg" role="tablist">
@@ -1909,23 +1952,23 @@ function renderTripPlannerContent(trip, activeTab) {
         <td class="num" data-bi-total>${fmtBrl(b)}<div class="coords">${fmtUsd(u)}</div></td>
         <td style="min-width:130px;"><select data-bi-field="fundingSource">${(!hasSrc && srcVal ? `<option value="${esc(srcVal)}" selected>${esc(srcVal)}</option>` : "")}${srcOpts.map(o => `<option value="${esc(o[0])}" ${o[0] === srcVal ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select></td>
         <td style="min-width:110px;"><input data-bi-field="notes" value="${esc(it.notes || "")}" placeholder="Obs."></td>
-        <td style="width:32px;"><button type="button" class="btn danger sm" data-planner-del-bi="${idx}" title="Remover item">✕</button></td>
+        <td style="width:32px;"><button type="button" class="btn danger sm" data-planner-del-bi="${idx}" title="Remover item" aria-label="Remover item">${icon("x", { size: 12 })}</button></td>
       </tr>`;
     }).join("");
 
     bodyHtml = `
-      <div class="callout"><b>Orçamento Planejado:</b> estimativa de custos para qualquer expedição — seja financiada por projetos dos orientadores (Villum / Amazônia+10) ou por grant próprio.</div>
+      <div class="hint" style="font-size:12.5px; color:var(--muted);">Estimativa de custos por item (fomento dos orientadores ou grant próprio).</div>
       <div id="planner-budget-summary"></div>
       <div class="tag-row" style="justify-content:space-between;">
         <div class="tag-row">
-          <button type="button" class="btn primary sm" data-planner-seed-rc ${linkedSitesWithRc.length ? "" : "disabled"} title="${linkedSitesWithRc.length ? `Usar tabela de custos de ${linkedSitesWithRc[0].name}` : "Vincule um sítio com tabela de custos em Editar expedição"}">⚡ Gerar da tabela de custos do sítio${linkedSitesWithRc.length ? ` (${esc(linkedSitesWithRc[0].name.split(" (")[0])})` : ""}</button>
+          <button type="button" class="btn primary sm" style="white-space:normal; text-align:left;" data-planner-seed-rc ${linkedSitesWithRc.length ? "" : "disabled"} title="${linkedSitesWithRc.length ? `Usar tabela de custos de ${linkedSitesWithRc[0].name}` : "Vincule um sítio com tabela de custos em Editar expedição"}">${icon("spark", { size: 13 })} Gerar custos do sítio</button>
           <button type="button" class="btn ghost sm" data-planner-add-bi>+ Adicionar item</button>
         </div>
       </div>
       ${items.length ? `<div class="tblwrap"><table class="budget-tbl">
         <thead><tr><th>Categoria</th><th>Item</th><th>Qtd</th><th>Unit.</th><th>Moeda</th><th class="num">Total</th><th>Fonte</th><th>Notas</th><th></th></tr></thead>
         <tbody>${rowsHtml}</tbody>
-      </table></div>` : `<div class="empty">Nenhum item no orçamento planejado ainda. Use “Gerar da tabela de custos do sítio” ou “+ Adicionar item”.</div>`}`;
+      </table></div>` : `<div class="empty">Nenhum item no orçamento planejado ainda. Use “Gerar custos do sítio” ou “+ Adicionar item”.</div>`}`;
   } else if (activeTab === "gastos") {
     const pendReimbBrl = tripExps.filter(e => e.reimbursed === "pendente").reduce((s, e) => s + expenseToBrl(e, usdBrl), 0);
     const diffBrl = plannedBrl - actualBrl;
@@ -1948,12 +1991,13 @@ function renderTripPlannerContent(trip, activeTab) {
       </tr>`;
     }).join("");
 
+    const diffTone = pendReimbBrl > 0 ? " warn" : (actualBrl > 0 && diffBrl < 0 ? " crit" : "");
     bodyHtml = `
-      <div class="callout"><b>Gastos Reais / Prestação de Contas (opcional):</b> registre aqui apenas o que você precisa controlar no bolso próprio ou prestar contas (reembolso, FAPEAM, CNPq, Villum).</div>
-      <div class="planner-summary">
-        <div class="planner-stat"><div class="k">Orçamento planejado</div><div class="v">${fmtBrl(plannedBrl)}</div><div class="s">${fmtUsd(plannedBrl / usdBrl)}</div></div>
-        <div class="planner-stat"><div class="k">Gastos reais registrados</div><div class="v">${fmtBrl(actualBrl, 2)}</div><div class="s">${tripExps.length} lançamento(s) · ${fmtUsd(actualBrl / usdBrl, 2)}</div></div>
-        <div class="planner-stat"><div class="k">${pendReimbBrl > 0 ? "Pendente de reembolso" : "Diferença (plan. − real)"}</div><div class="v">${pendReimbBrl > 0 ? fmtBrl(pendReimbBrl, 2) : (actualBrl > 0 ? fmtBrl(diffBrl) : "—")}</div><div class="s">${pendReimbBrl > 0 ? "aguardando reembolso" : (actualBrl > 0 ? (diffBrl >= 0 ? "abaixo do planejado" : "acima do planejado") : "opcional — nenhum gasto lançado")}</div></div>
+      <div class="hint" style="font-size:12.5px; color:var(--muted);">Opcional — registre despesas para reembolso ou prestação de contas.</div>
+      <div class="metric-strip cols-3 planner-summary">
+        <div class="metric-cell"><div class="label">Orçamento planejado</div><div class="value sm">${fmtBrl(plannedBrl)}</div><div class="note">${fmtUsd(plannedBrl / usdBrl)}</div></div>
+        <div class="metric-cell"><div class="label">Gastos reais</div><div class="value sm">${fmtBrl(actualBrl, 2)}</div><div class="note">${tripExps.length} lançamento(s) · ${fmtUsd(actualBrl / usdBrl, 2)}</div></div>
+        <div class="metric-cell${diffTone}"><div class="label">${pendReimbBrl > 0 ? "Pendente de reembolso" : "Diferença (plan. − real)"}</div><div class="value sm">${pendReimbBrl > 0 ? fmtBrl(pendReimbBrl, 2) : (actualBrl > 0 ? fmtBrl(diffBrl) : "—")}</div><div class="note">${pendReimbBrl > 0 ? "aguardando reembolso" : (actualBrl > 0 ? (diffBrl >= 0 ? "abaixo do planejado" : "acima do planejado") : "nenhum gasto lançado")}</div></div>
       </div>
       <div class="tag-row">
         <button type="button" class="btn primary sm" data-planner-add-exp>+ Registrar gasto real</button>
@@ -1990,7 +2034,7 @@ function renderTripPlannerContent(trip, activeTab) {
           return `<div class="checklist-item ${isDone ? "done" : ""}">
             <input type="checkbox" data-chk-id="${esc(item.id)}" ${isDone ? "checked" : ""}>
             <span class="chk-txt"><span class="tag-chip gap" style="margin-right:6px;">Extra</span>${esc(item.text)}</span>
-            <button type="button" class="btn danger sm" data-planner-del-chk="${esc(item.id)}" title="Remover item personalizado">✕</button>
+            <button type="button" class="btn danger sm" data-planner-del-chk="${esc(item.id)}" title="Remover item personalizado" aria-label="Remover item">${icon("x", { size: 12 })}</button>
           </div>`;
         }).join("")}
       </div>`;
@@ -2014,7 +2058,7 @@ function renderTripPlannerContent(trip, activeTab) {
 
   $("#dossier-foot").innerHTML = `
     <button type="button" class="btn ghost left" data-planner-edit-trip>Editar expedição</button>
-    <button type="button" class="btn ghost" data-planner-pdf title="Baixar dossiê de campo imprimível/offline em PDF">📄 PDF Dossiê</button>
+    <button type="button" class="btn ghost" data-planner-pdf title="Baixar dossiê de campo imprimível/offline em PDF">${icon("fileText", { size: 14 })} PDF Dossiê</button>
     <button type="button" class="btn primary" data-dossier-close>Fechar</button>`;
 }
 

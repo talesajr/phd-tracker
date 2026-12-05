@@ -16,7 +16,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Neotropical",
     shortLabel: "NEO",
     enLabel: "Neotropics",
-    color: "#15803d",
+    color: "#1f5c44",
     desc: "América do Sul, América Central, Caribe e sul do México — região focal do doutorado (Amazônia).",
   },
   {
@@ -25,7 +25,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Neártica",
     shortLabel: "NEA",
     enLabel: "Nearctic",
-    color: "#2563eb",
+    color: "#386a82",
     desc: "América do Norte temperada e boreal (Canadá e Estados Unidos).",
   },
   {
@@ -34,7 +34,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Paleártica",
     shortLabel: "PAL",
     enLabel: "Palearctic",
-    color: "#7c3aed",
+    color: "#7e6348",
     desc: "Europa, Rússia, norte da Ásia e Leste Asiático temperado (Japão, Coreia e centro-norte da China).",
   },
   {
@@ -43,7 +43,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Afrotropical",
     shortLabel: "AFR",
     enLabel: "Afrotropics",
-    color: "#d97706",
+    color: "#a86820",
     desc: "África subsaariana (ex.: Gana, República Democrática do Congo) e Madagascar.",
   },
   {
@@ -52,7 +52,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Oriental / Indomalaia",
     shortLabel: "ORI",
     enLabel: "Oriental / Indomalaya",
-    color: "#dc2626",
+    color: "#b84a39",
     desc: "Sul e Sudeste Asiático (Tailândia, sul/sudoeste subtropical da China, Índia e arquipélago malaio).",
   },
   {
@@ -61,7 +61,7 @@ export const BIOGEOBEARS_REALMS = [
     label: "Australásia",
     shortLabel: "AUS",
     enLabel: "Australasia",
-    color: "#0891b2",
+    color: "#2b6e6c",
     desc: "Austrália, Nova Zelândia, Nova Guiné e ilhas adjacentes do Pacífico sudoeste.",
   },
 ];
@@ -73,28 +73,28 @@ export const LIFESTYLES = [
     id: "superficie",
     label: "Superfície (epígeo)",
     shortLabel: "Superfície",
-    color: "#0d9488",
+    color: "#2a7a78",
     desc: "Parasitismo acima do solo (0–2 m no sub-bosque ou dossel) em hospedeiros epígeos de Auchenorrhyncha, Heteroptera e Sternorrhyncha.",
   },
   {
     id: "subterraneo",
     label: "Subterrâneo (solo / ninfa)",
     shortLabel: "Subterrâneo",
-    color: "#b45309",
+    color: "#a86820",
     desc: "Endoparasitismo de hospedeiros subterrâneos no solo (principalmente ninfas de Cicadidae ou percevejos escavadores como Scaptocoris).",
   },
   {
     id: "yls_simbionte",
     label: "Simbionte / YLS",
     shortLabel: "YLS / Simbionte",
-    color: "#7c3aed",
+    color: "#7e6348",
     desc: "Linhagens associadas a cochonilhas (Coccoidea) e cigarrinhas interpretadas como simbiontes leveduriformes (YLS) ou mutualistas nutricionais facultativos (Nikoh & Fukatsu 2000; Matsuura et al. 2018).",
   },
   {
     id: "indet",
     label: "Indeterminado",
     shortLabel: "Indet.",
-    color: "#64748b",
+    color: "#6c756e",
     desc: "Microhabitat ou estratégia ecológica não especificada nos registros originais.",
   },
 ];

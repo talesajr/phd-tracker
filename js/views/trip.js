@@ -7,6 +7,9 @@ import {
   PERMIT_STATUSES,
   PROPOSAL_BUCKETS,
   SITE_STAGES,
+  STARTER_HERBARIA,
+  STARTER_PERMITS,
+  STARTER_SITES,
   buildBudgetFromRateCard,
   evaluateSiteMonth,
   scoreCandidateSite,
@@ -23,7 +26,7 @@ import {
   getGeoAmazonia,
   getMapaCelula,
 } from "../geo.js";
-import { esc, fmtDate, isSafeHttpUrl } from "../norm.js";
+import { esc, fmtDate, isSafeHttpUrl, normTxt } from "../norm.js";
 import {
   effectiveSiteStage,
   expensesForTrip,
@@ -37,7 +40,17 @@ import {
   state,
   viagemEncerrada,
 } from "../state.js";
-import { $, activeView, markDirty, registerView, renderDirty, switchView, toast } from "../ui.js";
+import {
+  $,
+  activeView,
+  icon,
+  markDirty,
+  registerView,
+  renderDirty,
+  switchView,
+  toast,
+  tripTypeIcon,
+} from "../ui.js";
 import {
   budgetItemToBrl,
   buildAcademicBusyMonths,
@@ -103,6 +116,26 @@ export function setTripSub(sub) {
   renderTrips();
 }
 
+function allStartersLoaded() {
+  const sites = state.sites || [];
+  const permits = state.permits || [];
+  const trips = state.trips || [];
+
+  const siteKeys = new Set(sites.map(s => s?.templateKey).filter(Boolean));
+  const siteNames = new Set(sites.map(s => normTxt(s?.name || "")).filter(Boolean));
+  const hasSites = STARTER_SITES.every(tpl => siteKeys.has(tpl.templateKey) || siteNames.has(normTxt(tpl.name)));
+  if (!hasSites) return false;
+
+  const permitKeys = new Set(permits.map(p => p?.templateKey).filter(Boolean));
+  const permitTitles = new Set(permits.map(p => normTxt(p?.title || "")).filter(Boolean));
+  const hasPermits = STARTER_PERMITS.every(tpl => permitKeys.has(tpl.templateKey) || permitTitles.has(normTxt(tpl.title)));
+  if (!hasPermits) return false;
+
+  const tripKeys = new Set(trips.map(t => t?.templateKey).filter(Boolean));
+  const tripTitles = new Set(trips.map(t => normTxt(t?.title || "")).filter(Boolean));
+  return STARTER_HERBARIA.every(h => tripKeys.has(h.templateKey) || tripTitles.has(normTxt(`Visita ao ${h.name}`)));
+}
+
 function syncSubViewUI() {
   document.querySelectorAll("#trip-seg button").forEach(b => {
     b.classList.toggle("active", b.dataset.sub === tripSub);
@@ -111,6 +144,25 @@ function syncSubViewUI() {
     const pane = $(`#trip-pane-${k}`);
     if (pane) pane.hidden = k !== tripSub;
   });
+
+  // Contextual Single Primary CTA no cabeçalho de Campo & Viagens
+  const setPrimary = (btn, visible) => {
+    if (!btn) return;
+    btn.hidden = !visible;
+    btn.classList.toggle("primary", visible);
+    btn.classList.toggle("ghost", !visible);
+  };
+  setPrimary($("#btn-add-trip"), tripSub === "expedicoes" || tripSub === "quando");
+  setPrimary($("#btn-trip-new-site"), tripSub === "locais");
+  setPrimary($("#btn-trip-new-permit"), tripSub === "licencas");
+
+  const btnLoad = $("#btn-load-starters");
+  if (btnLoad) {
+    btnLoad.textContent = "Modelos";
+    btnLoad.classList.add("ghost", "sm");
+    btnLoad.classList.remove("primary");
+    btnLoad.hidden = allStartersLoaded();
+  }
 }
 
 /* Aviso sazonal e hidrológico respeitando wetMonths / blockedMonths específicos dos sítios ligados (via geo.js). */
@@ -120,7 +172,7 @@ function avisoEstacaoDaViagem(t) {
   return { text, tone: text.includes("bloqueio") ? "b-crit" : "b-warn" };
 }
 
-/* ================= 4-Tile KPI Strip ================= */
+/* ================= 4-Cell KPI Metric Strip ================= */
 
 function renderTripKPIs() {
   const el = $("#trip-kpis");
@@ -162,12 +214,12 @@ function renderTripKPIs() {
   const fieldActUsd = fieldActualBrl / usdBrl;
   const fieldPct = Math.min(100, Math.round((100 * Math.max(fieldPlanUsd, fieldActUsd)) / fieldCapUsd));
 
-  // 3. Próxima Ação / Prazo
+  // 3. Próxima Ação
   const queue = getActionQueue();
   const nextAct = queue[0] || null;
   const actBadgeCls = nextAct?.severity === "err" ? "b-crit" : nextAct?.severity === "warn" ? "b-warn" : "b-blue";
 
-  // 4. Cobertura & Lacunas
+  // 4. Cobertura Amazônia
   let cobVal = "—";
   let cobNote = `${candidatos} ${candidatos === 1 ? "candidato" : "candidatos"} salvos`;
   if (getGeoAmazonia()) {
@@ -193,27 +245,27 @@ function renderTripKPIs() {
     : `${amostradas} sítio(s) amostrados`;
 
   el.innerHTML = `
-    <div class="card tile clickable" data-kpi-sub="locais" title="Abrir Locais & Dossiês">
-      <div class="label">Pipeline de Sítios</div>
+    <div class="metric-cell clickable" data-kpi-sub="locais" title="Abrir Locais & Dossiês">
+      <div class="label">Pipeline de sítios</div>
       <div class="value">${acessoAberto + agendadas}<span style="font-size:15px; color:var(--muted); font-weight:500;"> / ${sites.length}</span></div>
       <div class="note">${acessoAberto} janelas abertas · ${licPedida} lic. em curso · ${candidatos} cand.</div>
     </div>
-    <div class="card tile clickable" data-kpi-sub="expedicoes" title="Orçamento exclusivo da rubrica Expedições de Campo (exclui herbários e congressos)">
-      <div class="label">Orçamento de Campo</div>
+    <div class="metric-cell clickable" data-kpi-sub="expedicoes" title="Orçamento exclusivo da rubrica Expedições de Campo (exclui herbários e congressos)">
+      <div class="label">Orçamento de campo</div>
       <div class="value sm">${fmtUsd(fieldPlanUsd)} <span style="font-size:12.5px; color:var(--muted); font-weight:500;">/ ${fmtUsd(fieldCapUsd)}</span></div>
       <div class="pbar"><i style="width:${fieldPct}%"></i></div>
-      <div class="note">Plan. ${fmtBrl(fieldPlannedBrl)}${fieldActualBrl > 0 ? ` · Real ${fmtBrl(fieldActualBrl)}` : " · gastos reais opcional"}</div>
+      <div class="note">Plan. ${fmtBrl(fieldPlannedBrl)}${fieldActualBrl > 0 ? ` · Real ${fmtBrl(fieldActualBrl)}` : ""}</div>
     </div>
-    <div class="card tile clickable" data-kpi-action="0" title="${nextAct ? esc(nextAct.detail) : "Nenhuma pendência urgente"}">
-      <div class="label">Próxima Ação / Prazo</div>
+    <div class="metric-cell clickable${nextAct ? "" : " highlight"}" data-kpi-action="0" title="${nextAct ? esc(nextAct.detail) : "Nenhuma pendência urgente"}">
+      <div class="label">Próxima ação</div>
       ${nextAct
         ? `<div class="value xs">${esc(nextAct.title)}</div>
-           <div class="note"><span class="badge ${actBadgeCls}"><i></i>${fmtDate(nextAct.dueISO)}</span> ${queue.length > 1 ? `+${queue.length - 1} na fila` : ""}</div>`
-        : `<div class="value xs" style="color:var(--good-text);">Tudo em dia ✓</div>
-           <div class="note">Sem prazos vencendo nos próximos 45d</div>`}
+           <div class="note"><span class="badge ${actBadgeCls}"><i></i>${fmtDate(nextAct.dueISO)}</span>${queue.length > 1 ? ` +${queue.length - 1} na fila` : ""}</div>`
+        : `<div class="value xs">Tudo em dia</div>
+           <div class="note">Sem prazos nos próximos 45d</div>`}
     </div>
-    <div class="card tile">
-      <div class="label">Cobertura &amp; Lacunas</div>
+    <div class="metric-cell">
+      <div class="label">Cobertura Amazônia</div>
       <div class="value">${cobVal}</div>
       <div class="note">${cobNote} · ${esc(ecoGapHint)} · <button type="button" class="link-btn" data-ir-lacunas>Mapa →</button></div>
     </div>`;
@@ -270,20 +322,17 @@ function renderExpedicoesPane() {
       Nenhuma expedição ou viagem neste filtro.
       <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
         <button type="button" class="btn primary sm" data-quick-new-trip>+ Nova expedição</button>
-        <button type="button" class="btn ghost sm" data-quick-load-starters>Carregar modelos do projeto (sítios, herbários e licenças)</button>
+        <button type="button" class="btn ghost sm" data-quick-load-starters>Carregar modelos do projeto</button>
       </div>
     </div>`;
     return;
   }
-
-  const hasPermitsTable = (state.permits || []).length > 0;
 
   wrap.innerHTML = filtered.map(t => {
     const [cls, lbl] = TRIP_STATUS[t.status] || ["", t.status];
     const isField = t.type === "campo";
     const { ids, sugerido } = sitesDaViagem(t);
     const linkedSites = ids.map(siteById).filter(Boolean);
-    const bucketObj = PROPOSAL_BUCKETS.find(b => b.id === inferTripBucket(t));
     const grantLbl = grantSourceLabel(t.grantId);
     const planBrl = tripPlannedBrl(t, usdBrl);
     const actBrl = tripActualBrl(t, usdBrl);
@@ -298,51 +347,47 @@ function renderExpedicoesPane() {
       const { novas, revisitas } = contribuicaoDaViagem(t);
       contribHtml = novas
         ? `<span class="badge b-good"><i></i>preenche ${novas} ${novas === 1 ? "lacuna" : "lacunas"}</span>`
-        : revisitas ? `<span class="badge"><i></i>revisita área amostrada</span>` : "";
+        : revisitas ? `<span class="badge"><i></i>revisita</span>` : "";
     }
 
-    const siteChips = linkedSites.length
-      ? linkedSites.map(s => `<button type="button" class="tag-chip link-chip" data-open-site="${esc(s.id)}">📍 ${esc(s.name)}</button>`).join("")
-        + (sugerido ? `<span class="coords">sugerida pelo texto</span>` : "")
-      : (isField ? `<span class="coords">sem sítio vinculado — ligue em Editar</span>` : "");
+    const siteLinksHtml = linkedSites.length
+      ? linkedSites
+          .map(s => `<button type="button" class="link-btn" style="font-size:12px;" data-open-site="${esc(s.id)}">${esc(s.name)}</button>`)
+          .join(`<span aria-hidden="true" style="color:var(--baseline);">·</span>`)
+        + (sugerido ? `<span class="coords">(sugerido)</span>` : "")
+      : (isField ? `<span class="coords">sem sítio vinculado</span>` : "");
+
+    const tagParts = [
+      isField ? `<span class="badge ${permSum.tone}" title="${esc(permSum.detail)}"><i></i>${esc(permSum.label)}</span>` : "",
+      est.text ? `<span class="badge ${est.tone}"><i></i>${esc(est.text)}</span>` : "",
+      contribHtml,
+      grantLbl ? `<span class="coords" style="white-space:normal; overflow-wrap:anywhere;">${esc(grantLbl)}</span>` : "",
+      siteLinksHtml,
+    ].filter(Boolean);
 
     return `<div class="card ecard">
       <div class="top">
-        <h4>${TRIP_TYPES[t.type]?.split(" ")[0] || "📌"} ${esc(t.title)}</h4>
+        <h4>${tripTypeIcon(t.type, { size: 15 })}<span>${esc(t.title)}</span></h4>
         <span class="badge ${cls}"><i></i>${esc(lbl)}</span>
       </div>
       <div class="meta">
-        <b>${esc(t.location || "Destino a definir")}</b> · ${fmtDate(t.start)}${t.end ? " → " + fmtDate(t.end) : ""}
-        ${t.days || t.teamSize ? ` · ${Number(t.days) || 1}d · ${Number(t.teamSize) || 1} pess.` : ""}
+        <b>${esc(t.location || "Destino a definir")}</b> · ${fmtDate(t.start)}${t.end ? " → " + fmtDate(t.end) : ""}${t.days || t.teamSize ? ` · ${Number(t.days) || 1}d · ${Number(t.teamSize) || 1} pess.` : ""}
       </div>
-      <div class="tag-row">
-        ${isField ? `<span class="badge ${permSum.tone}" title="${esc(permSum.detail)}"><i></i>${esc(permSum.label)}</span>` : ""}
-        ${bucketObj ? `<span class="tag-chip">${esc(bucketObj.label)}</span>` : ""}
-        ${grantLbl ? `<span class="tag-chip">🏛 ${esc(grantLbl)}</span>` : ""}
-        ${est.text ? `<span class="badge ${est.tone}"><i></i>${esc(est.text)}</span>` : ""}
-        ${contribHtml}
-      </div>
-      ${siteChips ? `<div class="tag-row">${siteChips}</div>` : ""}
+      ${tagParts.length ? `<div class="tag-row">${tagParts.join("")}</div>` : ""}
       <div class="trip-budget-strip">
-        <span>Planejado: <b>${planBrl > 0 ? fmtBrl(planBrl) : "—"}</b>${planBrl > 0 ? ` (${fmtUsd(planBrl / usdBrl)})` : ""}</span>
-        <span>Gasto real: <b>${expCount ? fmtBrl(actBrl, 2) : "—"}</b>${expCount ? ` (${expCount})` : " (opcional)"}</span>
+        <span>Planejado: <b>${planBrl > 0 ? fmtBrl(planBrl) : "—"}</b>${planBrl > 0 ? ` <span class="coords">(${fmtUsd(planBrl / usdBrl)})</span>` : ""}</span>
+        ${actBrl > 0 ? `<span>Real: <b>${fmtBrl(actBrl, 2)}</b>${expCount ? ` <span class="coords">(${expCount})</span>` : ""}</span>` : ""}
+        ${isField && chk ? `<span class="trip-chk-row" style="margin-left:auto;">
+          <span>Checklist <b>${chk.done}/${chk.total}</b></span>
+          <span class="pbar" style="width:68px;"><i style="width:${chkPct}%"></i></span>
+        </span>` : ""}
       </div>
-      ${isField && chk ? `<div class="trip-chk-row">
-        <span>Checklist: <b>${chk.done}/${chk.total}</b></span>
-        <span class="pbar"><i style="width:${chkPct}%"></i></span>
-        <span class="coords">${chkPct}%</span>
-      </div>` : ""}
-      ${isField && !hasPermitsTable ? `<div class="foot">
-        <label class="checkline"><input type="checkbox" data-permit="sisbio" data-trip="${esc(t.id)}" ${t.sisbio ? "checked" : ""}> SISBIO</label>
-        <label class="checkline"><input type="checkbox" data-permit="sisgen" data-trip="${esc(t.id)}" ${t.sisgen ? "checked" : ""}> SisGen</label>
-      </div>` : ""}
-      ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}
+      ${t.notes ? `<details class="inline-disclosure"><summary>Notas</summary><div class="inline-disclosure-body">${esc(t.notes)}</div></details>` : ""}
       <div class="foot">
-        <button type="button" class="btn primary sm" data-plan-trip="${esc(t.id)}">${isField ? "Orçamento & Checklist" : "Orçamento & Gastos"}</button>
-        ${isField ? `<button type="button" class="btn ghost sm" data-pdf-trip="${esc(t.id)}" title="Baixar Dossiê de Campo offline em PDF">📄 PDF</button>` : ""}
-        <button type="button" class="btn ghost sm" data-gastos-trip="${esc(t.id)}">Gastos${expCount ? ` (${expCount})` : ""}</button>
+        <button type="button" class="btn primary sm" data-plan-trip="${esc(t.id)}">Planejar</button>
+        ${isField ? `<button type="button" class="btn ghost sm" data-pdf-trip="${esc(t.id)}" title="Baixar Dossiê de Campo offline em PDF">${icon("fileText", { size: 13 })} PDF</button>` : ""}
         <button type="button" class="btn ghost sm" data-edit-trip="${esc(t.id)}">Editar</button>
-        ${isField ? `<button type="button" class="btn ghost sm" data-mapa-viagem="${esc(t.id)}">Ver no mapa</button>` : ""}
+        ${isField ? `<button type="button" class="link-btn" style="margin-left:auto; font-size:12px;" data-mapa-viagem="${esc(t.id)}">Mapa →</button>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -405,7 +450,7 @@ function renderLocaisPane() {
     wrap.innerHTML = `<div class="empty" style="grid-column:1/-1;">
       ${sites.length ? "Nenhum sítio neste estágio." : "Nenhum sítio cadastrado ainda. Crie um sítio manualmente ou carregue os modelos opt-in da proposta (Ducke, ZF-2, PDBFF, Campina, Alto Rio Negro e lacunas amazônicas)."}
       <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-        <button type="button" class="btn primary sm" data-quick-load-starters>Carregar modelos do projeto (Ducke, ZF-2, Alto Rio Negro, lacunas…)</button>
+        <button type="button" class="btn primary sm" data-quick-load-starters>Carregar modelos do projeto</button>
         <button type="button" class="btn ghost sm" data-quick-new-site>+ Novo sítio</button>
       </div>
     </div>`;
@@ -425,7 +470,7 @@ function renderLocaisPane() {
     }
     const habTags = (Array.isArray(s.habitats) ? s.habitats : []).slice(0, 4).map(hid => {
       const h = HABITATS.find(x => x.id === hid);
-      return h ? `<span class="tag-chip ${h.priorityGap ? "gap" : ""}">${esc(h.shortLabel)}${h.priorityGap ? " ★" : ""}</span>` : "";
+      return h ? `<span class="tag-chip${h.priorityGap ? " gap" : ""}"${h.priorityGap ? ' title="Habitat prioritário (lacuna)"' : ""}>${esc(h.shortLabel)}</span>` : "";
     }).join("");
     const scoreTip = Object.values(score.breakdown).map(b => `${b.score}/${b.max}: ${b.reason}`).join(" | ");
 
@@ -436,17 +481,14 @@ function renderLocaisPane() {
         <span class="score-pill" title="${esc(scoreTip)}">${score.total}/100</span>
       </div>
       <div class="meta">
-        <b>${esc(jur ? jur.shortLabel : "Jurisdição n/d")}</b>
-        ${bio ? ` · ${esc(bio.shortLabel)}` : ""}
-        ${s.stateCountry ? ` · ${esc(s.stateCountry)}` : ""}
-        ${s.travelTime ? `<div class="coords" style="white-space:normal; margin-top:2px;">🚗 ${esc(s.travelTime)}</div>` : ""}
+        <b>${esc(jur ? jur.shortLabel : "Jurisdição n/d")}</b>${bio ? ` · ${esc(bio.shortLabel)}` : ""}${s.stateCountry ? ` · ${esc(s.stateCountry)}` : ""}${s.travelTime ? `<div class="coords" style="white-space:normal; margin-top:2px;">${esc(s.travelTime)}</div>` : ""}
       </div>
       ${habTags ? `<div class="tag-row">${habTags}</div>` : ""}
       ${s.highValueNote ? `<div class="site-hv">${esc(s.highValueNote)}</div>` : ""}
       <div class="trip-budget-strip">
         <span>Hemiptera: <b>${stats.totalHemi}</b></span>
-        <span>Licenças locais: <b>${perms.length}</b></span>
-        <span>Est. (${rc?.defaultDays || 4}d): <b>${est4d > 0 ? fmtBrl(est4d) : "—"}</b>${est4d > 0 ? ` (${fmtUsd(est4d / usdBrl)})` : ""}</span>
+        <span>Licenças: <b>${perms.length}</b></span>
+        <span>Est. (${rc?.defaultDays || 4}d): <b>${est4d > 0 ? fmtBrl(est4d) : "—"}</b>${est4d > 0 ? ` <span class="coords">(${fmtUsd(est4d / usdBrl)})</span>` : ""}</span>
       </div>
       <div class="foot">
         <button type="button" class="btn primary sm" data-open-site="${esc(s.id)}">Abrir dossiê</button>
@@ -514,22 +556,20 @@ function renderLicencasPane() {
           ? `<span class="badge b-warn"><i></i>vence em ${repDiff}d</span>`
           : "";
 
-    return `<div class="card permit-card">
-      <div class="top" style="display:flex; align-items:flex-start; gap:8px;">
-        <h4 style="flex:1; font-size:14.5px; font-weight:650;">${esc(p.title)}</h4>
+    return `<div class="card ecard permit-card">
+      <div class="top">
+        <h4>${esc(p.title)}</h4>
         <span class="badge ${st.tone}"><i></i>${esc(st.label)}</span>
       </div>
-      <div class="meta" style="font-size:12.5px; color:var(--ink-2);">
-        <b>${esc(p.agency || "Órgão não informado")}</b>
-        ${p.protocolNo ? ` · Prot. <b>${esc(p.protocolNo)}</b>` : ""}
-        ${p.leadDays ? ` · Prazo pedido: ${p.leadDays}d` : ""}
+      <div class="meta">
+        <b>${esc(p.agency || "Órgão não informado")}</b>${p.protocolNo ? ` · Prot. <span class="code-mono">${esc(p.protocolNo)}</span>` : ""}${p.leadDays ? ` · Prazo pedido: ${p.leadDays}d` : ""}
       </div>
       <div class="tag-row">
-        ${p.allBrazil ? `<span class="tag-chip gap">🇧🇷 Brasil inteiro (guarda-chuva)</span>` : ""}
-        ${linkedSites.map(s => `<button type="button" class="tag-chip link-chip" data-open-site="${esc(s.id)}">📍 ${esc(s.name)}</button>`).join("")}
+        ${p.allBrazil ? `<span class="tag-chip gap">${icon("globe", { size: 12 })} Brasil inteiro (guarda-chuva)</span>` : ""}
+        ${linkedSites.map(s => `<button type="button" class="tag-chip link-chip" data-open-site="${esc(s.id)}">${esc(s.name)}</button>`).join("")}
         ${!p.allBrazil && !linkedSites.length ? `<span class="coords">sem sítios vinculados</span>` : ""}
       </div>
-      <div class="meta" style="font-size:12.5px; color:var(--ink-2); display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center;">
+      <div class="meta" style="display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center;">
         <span>Vigência: <b>${p.validFrom || p.validTo ? `${fmtDate(p.validFrom)} → ${fmtDate(p.validTo)}` : "não definida"}</b></span>
         ${expWarn}
       </div>
@@ -537,8 +577,8 @@ function renderLicencasPane() {
         <span>Relatório pós-campo: <b>${p.reportDue ? fmtDate(p.reportDue) : "sem prazo definido"}</b> ${repBadge}</span>
         <label class="checkline"><input type="checkbox" data-toggle-report="${esc(p.id)}" ${p.reportDone ? "checked" : ""}> Entregue</label>
       </div>
-      ${p.notes ? `<div class="notes" style="font-size:12px; color:var(--ink-2); background:var(--page); padding:7px 9px; border-radius:7px; white-space:pre-wrap;">${esc(p.notes)}</div>` : ""}
-      <div class="foot" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      ${p.notes ? `<div class="notes">${esc(p.notes)}</div>` : ""}
+      <div class="foot">
         <button type="button" class="btn ghost sm" data-edit-permit="${esc(p.id)}">Editar</button>
         ${isSafeHttpUrl(p.portalUrl) ? `<a class="btn ghost sm" href="${esc(p.portalUrl)}" target="_blank" rel="noopener">Portal ↗</a>` : ""}
         ${isSafeHttpUrl(p.docLink) ? `<a class="btn ghost sm" href="${esc(p.docLink)}" target="_blank" rel="noopener">PDF Drive ↗</a>` : ""}
@@ -623,8 +663,8 @@ function renderQuandoPane() {
   }).join("");
 
   card.innerHTML = `
-    <div class="imp-note" style="margin-bottom:10px;">
-      Cruza <b>estação chuvosa do sítio</b>, <b>restrições de cheia/ramal</b>, <b>vigência e antecedência das licenças</b> e <b>agenda acadêmica (${quandoYear})</b>. Clique numa célula verde (<b>GO</b>) ou azul (<b>Pedir até</b>) para agendar uma expedição.
+    <div class="hint" style="margin-bottom:10px; font-size:12.5px; color:var(--muted);">
+      Estação chuvosa, hidrologia, licenças e agenda acadêmica (${quandoYear}) — clique em <b>GO</b> ou <b>Pedir</b> para planejar.
     </div>
     <div class="gantt-scroll">
       <table class="gantt quando-table">
@@ -732,16 +772,6 @@ export function initTrip() {
   // Delegação de eventos dentro de #view-trip
   const viewTrip = $("#view-trip");
   viewTrip?.addEventListener("change", e => {
-    // Checkboxes legados SISBIO/SisGen (quando state.permits está vazio)
-    if (e.target.dataset.permit) {
-      const t = state.trips.find(x => x.id === e.target.dataset.trip);
-      if (t) {
-        t[e.target.dataset.permit] = e.target.checked;
-        save({ dirtyLists: ["trips"], views: ["dash", "trip"] });
-        renderTripKPIs();
-      }
-      return;
-    }
     // Toggle rápido de relatório pós-campo entregue na aba Licenças
     if (e.target.dataset.toggleReport) {
       const p = (state.permits || []).find(x => x.id === e.target.dataset.toggleReport);
@@ -767,7 +797,7 @@ export function initTrip() {
     if (pdfTrip) {
       const trip = (state.trips || []).find(t => t.id === pdfTrip.dataset.pdfTrip);
       if (!trip || pdfTrip.disabled) return;
-      const prevText = pdfTrip.textContent;
+      const prevHtml = pdfTrip.innerHTML;
       pdfTrip.disabled = true;
       pdfTrip.textContent = "Gerando PDF…";
       downloadFieldDossierPDF(trip, "trip")
@@ -780,13 +810,10 @@ export function initTrip() {
         })
         .finally(() => {
           pdfTrip.disabled = false;
-          pdfTrip.textContent = prevText;
+          pdfTrip.innerHTML = prevHtml;
         });
       return;
     }
-
-    const gastosTrip = e.target.closest("[data-gastos-trip]");
-    if (gastosTrip) { openTripPlanner(gastosTrip.dataset.gastosTrip, "gastos"); return; }
 
     const editTrip = e.target.closest("[data-edit-trip]");
     if (editTrip) { openTripEditor(editTrip.dataset.editTrip); return; }

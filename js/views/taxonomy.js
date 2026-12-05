@@ -26,6 +26,7 @@ import {
 } from "../state.js";
 import {
   $,
+  icon,
   markDirty,
   openModal,
   renderDirty,
@@ -370,22 +371,22 @@ function renderChecklistKpis(el, speciesList, summary) {
   const herbNote = focalHerbariumTally(speciesList, ml.bySpecies || {});
 
   el.innerHTML = `
-    <div class="card tile">
+    <div class="metric-cell">
       <div class="label">Espécies descritas (Apêndice 1)</div>
       <div class="value">${summary.total}</div>
       <div class="note">Auchen. ${sub["Auchenorrhyncha"] || 0} · Heter. ${sub["Heteroptera"] || 0} · Stern. ${sub["Sternorrhyncha"] || 0} · Indet. ${sub["Hemiptera (indet.)"] || 0}</div>
     </div>
-    <div class="card tile">
+    <div class="metric-cell">
       <div class="label">Neotrópico vs. Mundo</div>
-      <div class="value">${summary.neotropicalCount} / ${summary.total} <span style="font-size:16px; font-weight:600; color:var(--ink-2);">(${neoPct}%)</span></div>
+      <div class="value">${summary.neotropicalCount} / ${summary.total} <span style="font-size:15px; font-weight:500; color:var(--muted);">(${neoPct}%)</span></div>
       <div class="note">${ml.totalVouchers} ${ml.totalVouchers === 1 ? "voucher local" : "vouchers locais"} em ${ml.speciesCount} ${ml.speciesCount === 1 ? "espécie" : "espécies"}</div>
     </div>
-    <div class="card tile">
-      <div class="label">Cobertura Molecular (pública)</div>
-      <div class="value">${gb.withFullFiveLoci} <span style="font-size:15px; font-weight:600; color:var(--ink-2);">5-loci</span></div>
+    <div class="metric-cell">
+      <div class="label">Cobertura molecular (pública)</div>
+      <div class="value">${gb.withFullFiveLoci} <span style="font-size:14px; font-weight:500; color:var(--muted);">5-loci</span></div>
       <div class="note">GenBank: ${gb.withGenbank}/${summary.total} · Genomas: ${gb.withGenome}</div>
     </div>
-    <div class="card tile">
+    <div class="metric-cell">
       <div class="label">Tipos examinados</div>
       <div class="value">${gb.withTypeExamined}</div>
       <div class="note">${esc(herbNote)}</div>
@@ -409,11 +410,15 @@ function renderChecklistRealms(el, summary) {
 
 function renderChecklistFilterButtons(el) {
   if (!el) return;
+  const sel = el.querySelector("[data-ck-filter-select]");
+  if (sel && sel.value !== ckFilter) sel.value = ckFilter;
   el.querySelectorAll("[data-ck-filter]").forEach(btn => {
     const active = btn.dataset.ckFilter === ckFilter;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
+  const resetBtn = el.querySelector("[data-ck-reset]");
+  if (resetBtn) resetBtn.hidden = ckFilter === "todas" && !ckQuery.trim() && !ckRealm;
 }
 
 function lifestyleBadgeHtml(sp) {
@@ -492,7 +497,7 @@ function renderChecklistTable(bodyEl, speciesList, summary) {
     const typeHerb = String(meta?.typeHerbarium || "").trim();
     const typeParts = [];
     if (typeHerb) typeParts.push(`<span class="tag-chip">${esc(typeHerb)}</span>`);
-    if (typeExam) typeParts.push(`<span class="badge b-good"><i></i>Examinado ✓</span>`);
+    if (typeExam) typeParts.push(`<span class="badge b-good"><i></i>Examinado</span>`);
     const typeHtml = typeParts.length ? `<div class="tag-row">${typeParts.join("")}</div>` : `<span class="coords">—</span>`;
 
     const molParts = [];
@@ -506,11 +511,15 @@ function renderChecklistTable(bodyEl, speciesList, summary) {
     const molHtml = molParts.length ? `<div class="tag-row">${molParts.join("")}</div>` : `<span class="coords">—</span>`;
 
     const subShort = sp.suborder === "Hemiptera (indet.)" ? "Indet." : sp.suborder;
-    const notesDot = meta?.notes ? ` <span class="coords" title="${esc(meta.notes)}">📝</span>` : "";
-    const symbDot = sp.symbiontNote ? ` <span class="coords" title="${esc(sp.symbiontNote)}">★</span>` : "";
+    const notesDot = meta?.notes
+      ? ` <span class="coords" title="${esc(meta.notes)}" aria-label="Com notas">${icon("note", { size: 13 })}</span>`
+      : "";
+    const symbDot = sp.symbiontNote
+      ? ` <span class="coords" style="color:var(--ochre);" title="${esc(sp.symbiontNote)}" aria-label="Simbionte">${icon("spark", { size: 12 })}</span>`
+      : "";
 
     return `<tr class="rowlink" data-ck-open="${esc(sp.id)}" tabindex="0" title="Clique para anotar tipo, GenBank, genoma e inclusão nos datasets">
-      <td>${italico(sp.species)}${symbDot}${notesDot}</td>
+      <td><span class="sp-name">${esc(sp.species)}</span>${symbDot}${notesDot}</td>
       <td>${esc(subShort)}</td>
       <td>${italico(sp.host)}</td>
       <td>${lifestyleBadgeHtml(sp)}</td>
@@ -698,17 +707,30 @@ function bindChecklistEvents(containerEl) {
   if (boundChecklistContainers.has(containerEl)) return;
   boundChecklistContainers.add(containerEl);
 
+  const refreshChecklist = () => {
+    if (!checklistCache) return;
+    const summary = summarizeChecklist(
+      checklistCache,
+      adaptChecklistMetaList(state.checklistMeta),
+      state.collections,
+      state.samples,
+    );
+    renderChecklistFilterButtons(containerEl.querySelector("[data-ck-controls]"));
+    renderChecklistRealms(containerEl.querySelector("[data-ck-realms]"), summary);
+    renderChecklistTable(containerEl.querySelector("[data-ck-body]"), checklistCache, summary);
+  };
+
   containerEl.addEventListener("input", e => {
     if (e.target.matches("[data-ck-search]")) {
       ckQuery = e.target.value;
-      if (!checklistCache) return;
-      const summary = summarizeChecklist(
-        checklistCache,
-        adaptChecklistMetaList(state.checklistMeta),
-        state.collections,
-        state.samples,
-      );
-      renderChecklistTable(containerEl.querySelector("[data-ck-body]"), checklistCache, summary);
+      refreshChecklist();
+    }
+  });
+
+  containerEl.addEventListener("change", e => {
+    if (e.target.matches("[data-ck-filter-select]")) {
+      ckFilter = e.target.value || "todas";
+      refreshChecklist();
     }
   });
 
@@ -717,46 +739,31 @@ function bindChecklistEvents(containerEl) {
       renderChecklist(containerEl, { forceRetry: true });
       return;
     }
+    if (e.target.closest("[data-ck-reset]")) {
+      ckFilter = "todas";
+      ckRealm = null;
+      ckQuery = "";
+      const searchEl = containerEl.querySelector("[data-ck-search]");
+      if (searchEl) searchEl.value = "";
+      refreshChecklist();
+      return;
+    }
     const realmBtn = e.target.closest("[data-ck-realm]");
     if (realmBtn) {
       const code = realmBtn.dataset.ckRealm;
       ckRealm = ckRealm === code ? null : code;
-      if (!checklistCache) return;
-      const summary = summarizeChecklist(
-        checklistCache,
-        adaptChecklistMetaList(state.checklistMeta),
-        state.collections,
-        state.samples,
-      );
-      renderChecklistRealms(containerEl.querySelector("[data-ck-realms]"), summary);
-      renderChecklistTable(containerEl.querySelector("[data-ck-body]"), checklistCache, summary);
+      refreshChecklist();
       return;
     }
     if (e.target.closest("[data-ck-clear-realm]")) {
       ckRealm = null;
-      if (!checklistCache) return;
-      const summary = summarizeChecklist(
-        checklistCache,
-        adaptChecklistMetaList(state.checklistMeta),
-        state.collections,
-        state.samples,
-      );
-      renderChecklistRealms(containerEl.querySelector("[data-ck-realms]"), summary);
-      renderChecklistTable(containerEl.querySelector("[data-ck-body]"), checklistCache, summary);
+      refreshChecklist();
       return;
     }
     const filterBtn = e.target.closest("[data-ck-filter]");
     if (filterBtn) {
       ckFilter = filterBtn.dataset.ckFilter;
-      if (!checklistCache) return;
-      const summary = summarizeChecklist(
-        checklistCache,
-        adaptChecklistMetaList(state.checklistMeta),
-        state.collections,
-        state.samples,
-      );
-      renderChecklistFilterButtons(containerEl.querySelector("[data-ck-controls]"));
-      renderChecklistTable(containerEl.querySelector("[data-ck-body]"), checklistCache, summary);
+      refreshChecklist();
       return;
     }
     const row = e.target.closest("[data-ck-open]");
@@ -786,16 +793,20 @@ function paintChecklist(containerEl, speciesList) {
 
   // Mantém a caixa de busca intacta em re-renders para não perder foco durante a digitação
   if (!containerEl.querySelector("[data-ck-shell]")) {
+    const noActiveFilter = ckFilter === "todas" && !ckQuery.trim() && !ckRealm;
     containerEl.innerHTML = `
       <div data-ck-shell style="display:flex; flex-direction:column; gap:14px; min-width:0;">
-        <div class="grid cols-4 checklist-kpis" data-ck-kpis></div>
-        <div class="realm-bar" data-ck-realms></div>
+        <div class="metric-strip checklist-kpis" data-ck-kpis></div>
         <div class="checklist-filters" data-ck-controls>
-          ${CHECKLIST_FILTER_DEFS.map(([k, lbl]) =>
-            `<button type="button" class="pill-btn${ckFilter === k ? " active" : ""}" data-ck-filter="${k}" aria-pressed="${ckFilter === k ? "true" : "false"}">${esc(lbl)}</button>`,
-          ).join("")}
           <input type="search" data-ck-search value="${esc(ckQuery)}" placeholder="Buscar espécie, hospedeiro, localidade, herbário…" aria-label="Buscar no checklist global">
+          <select class="stage-select" data-ck-filter-select aria-label="Filtrar espécies do checklist">
+            ${CHECKLIST_FILTER_DEFS.map(([k, lbl]) =>
+              `<option value="${k}" ${ckFilter === k ? "selected" : ""}>${esc(lbl)}</option>`,
+            ).join("")}
+          </select>
+          <button type="button" class="link-btn" data-ck-reset style="font-size:12px;" ${noActiveFilter ? "hidden" : ""}>Limpar filtros</button>
         </div>
+        <div class="realm-bar" data-ck-realms></div>
         <div class="card" data-ck-body></div>
       </div>`;
   } else {
@@ -938,7 +949,7 @@ export function renderTaxa(containerEl) {
       { key: "mptp", label: "mPTP", ok: readiness.methods.mptp },
       { key: "bgmyc", label: "bGMYC", ok: readiness.methods.bgmyc },
       { key: "morfologia", label: "Morfologia", ok: readiness.methods.morfologia },
-      { key: "ecologia", label: "Hospedeiro/Ecologia", ok: readiness.methods.ecologia },
+      { key: "ecologia", label: "Hospedeiro", ok: readiness.methods.ecologia },
     ];
 
     const hasParatypes = Boolean(String(t.paratypes || "").trim());
@@ -954,6 +965,7 @@ export function renderTaxa(containerEl) {
       { label: "MycoBank MB#", ok: readiness.checks.hasMycobank, detail: t.mycobankId || t.mycobank || "" },
       { label: "GenBank/Genoma Holótipo", ok: readiness.checks.hasGenbank, detail: t.holotypeGenbank || t.genbank || "" },
     ];
+    const icnDoneCount = icnItems.filter(it => it.ok).length;
 
     const missingHints = [...readiness.missing];
     if (!hasParatypes) missingHints.push("Indicar parátipos");
@@ -975,58 +987,58 @@ export function renderTaxa(containerEl) {
       <div class="top">
         <h4>${italico(t.name || "(sem nome)")}</h4>
         ${statusBadgeHtml(t.status)}
-        ${readiness.readyForPublication ? `<span class="badge b-good" title="Todos os critérios críticos de publicação ICN/MycoBank atendidos"><i></i>Pronto ICN ✓</span>` : ""}
+        ${readiness.readyForPublication ? `<span class="badge b-good" title="Todos os critérios críticos de publicação ICN/MycoBank atendidos"><i></i>Pronto ICN</span>` : ""}
       </div>
 
       <div class="meta">
-        ${t.hostSummary ? `<b>Hospedeiro:</b> ${esc(t.hostSummary)} · ` : ""}
-        <b>${linkedColls.length}</b> ${linkedColls.length === 1 ? "coleta" : "coletas"}${collCodesPreview.length ? ` (${esc(collCodesPreview.slice(0, 4).join(", "))}${collCodesPreview.length > 4 ? "…" : ""})` : ""} ·
-        <b>${validatedCultures}</b> ${validatedCultures === 1 ? "cultura validada" : "culturas validadas"}${linkedCults.length ? ` (${linkedCults.length} isol.)` : ""}
-        ${ms ? `<br><b>Manuscrito:</b> ${esc(ms.title)}` : ""}
+        ${t.hostSummary ? `<b>${esc(t.hostSummary)}</b> · ` : ""}<b>${linkedColls.length}</b> ${linkedColls.length === 1 ? "coleta" : "coletas"}${collCodesPreview.length ? ` (<span class="code-mono">${esc(collCodesPreview.slice(0, 4).join(", "))}${collCodesPreview.length > 4 ? "…" : ""}</span>)` : ""} · <b>${validatedCultures}</b> ${validatedCultures === 1 ? "cultura validada" : "culturas validadas"}${linkedCults.length ? ` (${linkedCults.length} isol.)` : ""}${ms ? `<br><span style="font-size:12px; color:var(--muted); overflow-wrap:anywhere;">${esc(ms.title)}</span>` : ""}
       </div>
 
-      <div>
-        <div class="coords" style="margin-bottom:4px;">Delimitação integrativa (${readiness.concordanceCount}/5)</div>
-        <div class="concord-row">
-          ${concordItems.map(ci =>
-            `<span class="concord-chip${ci.ok ? " ok done" : ""}" title="${esc(ci.label)}: ${ci.ok ? "confirmado" : "pendente"}">${ci.ok ? "✓ " : ""}${esc(ci.label)}</span>`,
-          ).join("")}
-        </div>
+      <div class="concord-row">
+        <span class="coords" style="margin-right:2px;">Delimitação ${readiness.concordanceCount}/5</span>
+        ${concordItems.map(ci =>
+          `<span class="concord-chip${ci.ok ? " ok done" : ""}" title="${esc(ci.label)}: ${ci.ok ? "confirmado" : "pendente"}">${ci.ok ? icon("check", { size: 11 }) + " " : ""}${esc(ci.label)}</span>`,
+        ).join("")}
       </div>
 
       <div class="icn-bar${readiness.readyForPublication ? " ready" : ""}" title="${esc(missingHints.length ? "Pendências: " + missingHints.join(" · ") : "Prontidão ICN & MycoBank completa")}">
         <div class="icn-head">
-          <span style="font-weight:650; color:var(--ink-2);">Prontidão ICN &amp; MycoBank</span>
-          <span style="font-weight:700;">${readiness.score}%</span>
+          <span style="font-weight:600; color:var(--ink-2);">Prontidão ICN &amp; MycoBank</span>
+          <span class="code-mono" style="font-weight:600;">${readiness.score}%</span>
         </div>
         <div class="pbar"><i class="${pbarCls}" style="width:${readiness.score}%;"></i></div>
-        <div class="tag-row" style="margin-top:2px;">
-          ${icnItems.map(it =>
-            `<span class="tag-chip${it.ok ? " ok" : ""}" style="${it.ok ? "border-color:color-mix(in srgb, var(--good) 45%, var(--border)); color:var(--good-text);" : ""}" title="${esc(it.detail || it.label)}">${it.ok ? "✓ " : "○ "}${esc(it.label)}${it.detail ? `: ${esc(it.detail)}` : ""}</span>`,
-          ).join("")}
-        </div>
-        ${missingHints.length ? `<div class="icn-missing">Falta: ${esc(missingHints.slice(0, 3).join(" · "))}${missingHints.length > 3 ? ` (+${missingHints.length - 3})` : ""}</div>` : ""}
+        ${missingHints.length
+          ? `<div class="icn-missing">${readiness.score}% · Falta: ${esc(missingHints.slice(0, 3).join(" · "))}${missingHints.length > 3 ? ` (+${missingHints.length - 3})` : ""}</div>`
+          : `<div class="icn-missing" style="color:var(--good-text);">100% · Critérios ICN/MycoBank completos</div>`}
+        <details class="inline-disclosure" style="border-top:0; padding-top:4px;">
+          <summary>Checklist ICN (${icnDoneCount}/${icnItems.length})</summary>
+          <div class="disclosure-stack" style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+            ${icnItems.map(it =>
+              `<div style="display:flex; align-items:baseline; gap:6px; color:${it.ok ? "var(--ink-1)" : "var(--muted)"};">
+                <span style="color:${it.ok ? "var(--good-text)" : "var(--muted)"}; flex:0 0 auto;">${it.ok ? icon("check", { size: 12 }) : "○"}</span>
+                <span><b>${esc(it.label)}</b>${it.detail ? `: <span class="code-mono" style="font-size:11.5px;">${esc(it.detail)}</span>` : ""}</span>
+              </div>`,
+            ).join("")}
+          </div>
+        </details>
       </div>
 
       ${morphEntries.length ? `
-        <div>
-          <div class="coords" style="margin-bottom:4px;">Morfometria ImageJ2 (resumo compacto)</div>
-          <div class="morph-chips">
-            ${morphEntries.map(({ st, entry }) => {
-              const nOk = entry.n >= 20;
-              const nTag = entry.n > 0
-                ? ` <span class="badge ${nOk ? "b-good" : "b-warn"}" style="padding:1px 6px; font-size:10.5px;"><i></i>n=${entry.n}${nOk ? " ✓" : ""}</span>`
-                : "";
-              return `<div><b>${esc(st.label)}:</b> ${esc(entry.formatted)}${nTag}</div>`;
-            }).join("")}
-          </div>
+        <div class="morph-list">
+          ${morphEntries.map(({ st, entry }) => {
+            const nOk = entry.n >= 20;
+            const nTag = entry.n > 0
+              ? ` <span class="coords" style="margin-left:4px; color:${nOk ? "var(--good-text)" : "var(--ochre)"};">n=${entry.n}</span>`
+              : "";
+            return `<div><b>${esc(st.label)}:</b> ${esc(entry.formatted)}${nTag}</div>`;
+          }).join("")}
         </div>` : ""}
 
-      ${t.notes ? `<div class="notes">${esc(t.notes)}</div>` : ""}
+      ${t.notes ? `<details class="inline-disclosure"><summary>Notas</summary><div class="inline-disclosure-body">${esc(t.notes)}</div></details>` : ""}
 
       <div class="foot">
         <button type="button" class="btn ghost sm" data-taxon-edit="${esc(t.id)}">Editar</button>
-        <button type="button" class="btn ghost sm" data-taxon-imagej="${esc(t.id)}">📐 ImageJ2</button>
+        <button type="button" class="btn ghost sm" data-taxon-imagej="${esc(t.id)}">${icon("ruler", { size: 13 })} ImageJ2</button>
         <button type="button" class="btn ghost sm" data-taxon-mat="${esc(t.id)}" title="Gerar Material examinado das coletas vinculadas">Material examinado</button>
       </div>
     </div>`;
@@ -1248,7 +1260,7 @@ export function openImageJModal(taxonId = null) {
   let lastResult = null;
 
   openModal({
-    title: "📐 Formatador Morfométrico ImageJ2",
+    title: "Formatador Morfométrico ImageJ2",
     fields: [],
     onSave: () => "noop",
     onOpen: wrap => {
@@ -1266,9 +1278,8 @@ export function openImageJModal(taxonId = null) {
       box.style.gap = "12px";
       box.style.minWidth = "0";
       box.innerHTML = `
-        <div class="imp-note">
-          Carregue ou cole um <b>Results.csv / .tsv</b> exportado pelo <b>ImageJ2</b> (colunas <code>Length</code>/<code>Width</code> ou <code>Major</code>/<code>Minor</code>).
-          Apenas a string compacta + <code>n</code> é salva no táxon (zero bloat no Firestore).
+        <div class="hint" style="font-size:12.5px; color:var(--muted);">
+          Carregue ou cole um <b>Results.csv / .tsv</b> do <b>ImageJ2</b> (<code>Length</code>/<code>Width</code> ou <code>Major</code>/<code>Minor</code>). Apenas a string compacta + <code>n</code> é salva no táxon.
         </div>
 
         <div class="row2">
@@ -1393,7 +1404,7 @@ export function openImageJModal(taxonId = null) {
             ${statsLines.join("")}
           </div>
           <div class="imagej-code" data-ij-code>${esc(res.formatted)}</div>
-          ${res.warnings?.length ? `<div class="coords" style="margin-top:6px; white-space:normal; overflow-wrap:anywhere; color:var(--serious);">⚠ ${esc(res.warnings.join(" "))}</div>` : ""}`;
+          ${res.warnings?.length ? `<div class="coords" style="margin-top:6px; white-space:normal; overflow-wrap:anywhere; color:var(--serious); display:flex; align-items:flex-start; gap:5px;">${icon("alert", { size: 13 })}<span>${esc(res.warnings.join(" "))}</span></div>` : ""}`;
 
         updateButtons();
       };

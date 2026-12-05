@@ -1,7 +1,10 @@
 /* ================= interface, modais, avisos, tema e roteamento ================= */
 import { PREF_THEME, VIEWS } from "./config.js";
+import { icon, tripTypeIcon } from "./icons.js";
 import { esc } from "./norm.js";
 import { lsGet, lsSet, mapaAprendido, onSave, save } from "./state.js";
+
+export { icon, tripTypeIcon };
 
 export const $ = sel => document.querySelector(sel);
 export const $$ = sel => document.querySelectorAll(sel);
@@ -63,7 +66,7 @@ function renderNotices() {
   const [id, item] = entries[entries.length - 1];
   box.hidden = false;
   box.innerHTML = `<span class="notice-text">${esc(item.msg)}</span>`
-    + (item.dismissible ? `<button type="button" class="notice-close" data-dismiss-notice="${esc(id)}" aria-label="Fechar aviso">✕</button>` : "");
+    + (item.dismissible ? `<button type="button" class="notice-close" data-dismiss-notice="${esc(id)}" aria-label="Fechar aviso">${icon("x", { size: 13 })}</button>` : "");
   box.onclick = ev => {
     const btn = ev.target.closest("[data-dismiss-notice]");
     if (btn) hideNotice(btn.dataset.dismissNotice);
@@ -84,14 +87,42 @@ export function hideNotice(id = "default") {
 
 /* ================= tema ================= */
 
+function resolveActiveTheme() {
+  if (typeof document === "undefined") return "light";
+  const explicit = document.documentElement?.dataset?.theme;
+  if (explicit === "dark" || explicit === "light") return explicit;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    try {
+      if (window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
+    } catch {}
+  }
+  try {
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement).colorScheme : "";
+    if (cs && cs.includes("dark")) return "dark";
+  } catch {}
+  return "light";
+}
+
+function syncThemeButton(tema) {
+  if (typeof document === "undefined") return;
+  const btn = $("#btn-theme");
+  if (!btn) return;
+  const dark = tema === "dark";
+  btn.innerHTML = icon(dark ? "sun" : "moon", { size: 15 });
+  const label = dark ? "Mudar para tema claro" : "Mudar para tema escuro";
+  btn.title = label;
+  if (typeof btn.setAttribute === "function") btn.setAttribute("aria-label", label);
+}
+
 export function aplicarTema(tema) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (tema === "light" || tema === "dark") {
     root.dataset.theme = tema;
     document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
-      m.content = tema === "dark" ? "#1a1a19" : "#fcfcfb";
+      m.content = tema === "dark" ? "#101412" : "#fcfbf7";
     });
+    syncThemeButton(tema);
   }
 }
 
@@ -100,11 +131,23 @@ export function initTheme() {
   if (themeInited || typeof document === "undefined") return;
   themeInited = true;
   const salvo = lsGet(PREF_THEME);
-  if (salvo === "light" || salvo === "dark") aplicarTema(salvo);
+  if (salvo === "light" || salvo === "dark") {
+    aplicarTema(salvo);
+  } else {
+    syncThemeButton(resolveActiveTheme());
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      try {
+        const mq = window.matchMedia("(prefers-color-scheme: dark)");
+        mq.addEventListener?.("change", () => {
+          if (!document.documentElement?.dataset?.theme) {
+            syncThemeButton(mq.matches ? "dark" : "light");
+          }
+        });
+      } catch {}
+    }
+  }
   $("#btn-theme")?.addEventListener("click", () => {
-    const root = document.documentElement;
-    const dark = getComputedStyle(root).colorScheme.includes("dark");
-    const next = dark ? "light" : "dark";
+    const next = resolveActiveTheme() === "dark" ? "light" : "dark";
     aplicarTema(next);
     lsSet(PREF_THEME, next);
   });
@@ -189,6 +232,49 @@ function syncQuickCaptureFab(view) {
   }
 }
 
+function closePopoverMenus(except = null) {
+  if (typeof document === "undefined") return;
+  document.querySelectorAll("details.popover-menu[open]").forEach(menu => {
+    if (menu !== except) menu.open = false;
+  });
+}
+
+let menusInited = false;
+export function initMenus() {
+  if (menusInited || typeof document === "undefined") return;
+  menusInited = true;
+  document.addEventListener("click", e => {
+    const target = e.target;
+    if (!target || typeof target.closest !== "function") return;
+    const item = target.closest("details.popover-menu .menu-item");
+    if (item) {
+      const menu = item.closest("details.popover-menu");
+      if (menu) menu.open = false;
+      return;
+    }
+    const summary = target.closest("details.popover-menu > summary");
+    if (summary) {
+      const menu = summary.closest("details.popover-menu");
+      closePopoverMenus(menu);
+      return;
+    }
+    if (!target.closest("details.popover-menu")) {
+      closePopoverMenus();
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const openMenus = [...document.querySelectorAll("details.popover-menu[open]")];
+    if (!openMenus.length) return;
+    const active = document.activeElement;
+    openMenus.forEach(menu => {
+      const shouldFocus = active && typeof menu.contains === "function" && menu.contains(active);
+      menu.open = false;
+      if (shouldFocus) menu.querySelector("summary")?.focus?.();
+    });
+  });
+}
+
 export function switchView(view, { updateHash = true } = {}) {
   if (!VIEWS.has(view)) view = "dash";
   const prevView = currentView;
@@ -200,6 +286,7 @@ export function switchView(view, { updateHash = true } = {}) {
   }
   currentView = view;
   if (typeof document !== "undefined") {
+    closePopoverMenus();
     document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
     document.querySelectorAll("section.view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
     bindQuickCaptureFab();
@@ -227,6 +314,7 @@ let routerInited = false;
 export function initRouter() {
   if (routerInited || typeof document === "undefined") return;
   routerInited = true;
+  initMenus();
   bindQuickCaptureFab();
   syncQuickCaptureFab(currentView);
   $("#tabs")?.addEventListener("click", e => {

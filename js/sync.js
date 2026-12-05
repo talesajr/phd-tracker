@@ -409,16 +409,19 @@ export function setSync(status, texto) {
   if (!b) return;
   if (!API_ON) { b.style.display = "none"; return; }
   b.style.display = "";
-  b.className = "sync-badge " + (status === "ok" ? "ok" : status === "err" ? "err" : "");
   const logado = !!getSession();
   const ultima = lastSyncedAt ? ` · última: ${fmtHoraSync(lastSyncedAt)}` : "";
   if (!logado) {
-    b.textContent = texto || "⚠ offline · Entrar";
+    b.className = "sync-badge offline";
+    b.textContent = texto || "offline · entrar";
     b.title = "Modo offline (sem conta) — clique para entrar e sincronizar";
     return;
   }
-  b.textContent = texto || (status === "ok" ? "☁ salvo"
-    : status === "err" ? "⚠ offline — salvo localmente" : "☁ sincronizando…");
+  const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const stateClass = status === "ok" ? "ok" : status === "err" ? (isOffline ? "offline" : "err") : "pending";
+  b.className = "sync-badge " + stateClass;
+  b.textContent = texto || (status === "ok" ? "salvo"
+    : status === "err" ? (isOffline ? "offline" : "erro de sync") : "salvando…");
   b.title = `Sincronizar agora${ultima}`;
 }
 
@@ -646,7 +649,7 @@ async function syncLegacy({ forceAdopt = false } = {}) {
     const bytes = utf8Bytes(JSON.stringify(merged));
     if (bytes >= DOC_LIMIT_BYTES) {
       clearRetry();
-      setSync("err", "⚠ base grande demais — use Exportar");
+      setSync("err", "base grande demais — use Exportar");
       console.warn(`Estado com ${bytes} bytes UTF-8 excede o limite de ${DOC_LIMIT_BYTES} para sincronizar.`);
       return { ok: false, status: 413, tooLarge: true, mode: "legacy" };
     }
@@ -734,7 +737,7 @@ async function pullCore({ forceAdopt = false } = {}) {
       }
       if (r.tooLarge) {
         clearRetry();
-        setSync("err", "⚠ lista grande demais — use Exportar");
+        setSync("err", "lista grande demais — use Exportar");
         return { ok: false, status: 413, tooLarge: true, listName, mode: "sharded" };
       }
       if (!r.ok) {
@@ -788,7 +791,7 @@ async function pullCore({ forceAdopt = false } = {}) {
     }
     if (r.tooLarge) {
       clearRetry();
-      setSync("err", "⚠ lista grande demais — use Exportar");
+      setSync("err", "lista grande demais — use Exportar");
       return { ok: false, status: 413, tooLarge: true, listName, mode: "sharded" };
     }
     if (!r.ok) {
@@ -858,7 +861,7 @@ export async function pushState() {
       }
       if (r.tooLarge) {
         clearRetry();
-        setSync("err", "⚠ lista grande demais — use Exportar");
+        setSync("err", "lista grande demais — use Exportar");
         return { ok: false, status: 413, tooLarge: true, listName, mode: "sharded" };
       }
       if (!r.ok) {
@@ -956,7 +959,7 @@ onSave(({ dirtyLists: changed, skipSync }) => {
 });
 
 onStorageError(() => {
-  setSync("err", "⚠ armazenamento local cheio — exporte backup");
+  setSync("err", "armazenamento local cheio — exporte backup");
 });
 
 let syncListenersInited = false;

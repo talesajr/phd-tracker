@@ -51,7 +51,7 @@ let manuSub = (() => {
   return VALID_SUBS.has(saved) ? saved : "manu";
 })();
 
-let fossilsOpen = true;
+let fossilsOpen = false;
 
 export function setManuSub(sub) {
   if (!VALID_SUBS.has(sub)) return;
@@ -73,7 +73,7 @@ export function manuFields() {
     },
     {
       key: "templateKey",
-      label: "Vínculo com manuscrito do projeto (chips ao vivo)",
+      label: "Vínculo com manuscrito do projeto (métricas ao vivo)",
       type: "select",
       half: true,
       options: [
@@ -101,29 +101,32 @@ function countReadyFossils(map = getFossilCalibMap()) {
 export function renderFossils() {
   const box = $("#manu-fossils");
   if (!box) return;
+  box.classList.remove("card", "fossil-box");
   const map = getFossilCalibMap();
   const done = countReadyFossils(map);
   const total = FOSSIL_CALIBRATIONS.length;
   const badgeCls = done === total ? "b-good" : "b-warn";
 
   box.innerHTML = `
-    <details class="fossil-details" data-fossil-details ${fossilsOpen ? "open" : ""}>
-      <summary class="card-head" style="cursor:pointer; margin-bottom:${fossilsOpen ? "10px" : "0"}; list-style:none;">
-        <h3 style="margin:0;">Dataset 1 — Calibrações Fósseis Obrigatórias (Obj. 3)</h3>
-        <span class="badge ${badgeCls}"><i></i>${done}/${total} ${done === 1 ? "clado incluído" : "clados incluídos"}</span>
+    <details class="calm-details fossil-details" data-fossil-details ${fossilsOpen ? "open" : ""}>
+      <summary>
+        <span>Dataset 1 — Calibrações Fósseis Obrigatórias <span class="coords">(Obj. 3)</span></span>
+        <span class="badge ${badgeCls}" style="margin-left:auto; margin-right:6px;"><i></i>${done}/${total} ${done === 1 ? "clado" : "clados"}</span>
       </summary>
-      <div class="fossil-grid">
-        ${FOSSIL_CALIBRATIONS.map(fc => {
-          const checked = Boolean(map[fc.id]);
-          return `<label class="fossil-item${checked ? " done" : ""}">
-            <input type="checkbox" data-fossil-id="${esc(fc.id)}" ${checked ? "checked" : ""}>
-            <span class="fossil-body">
-              <span class="fossil-title">${esc(fc.label)}</span>
-              <span class="fossil-meta">→ ${esc(fc.clade)}</span>
-              <small>${esc(fc.reference)}</small>
-            </span>
-          </label>`;
-        }).join("")}
+      <div class="calm-details-body">
+        <div class="fossil-grid" style="margin-top:0; padding-top:0; border-top:0;">
+          ${FOSSIL_CALIBRATIONS.map(fc => {
+            const checked = Boolean(map[fc.id]);
+            return `<label class="fossil-item${checked ? " done" : ""}">
+              <input type="checkbox" data-fossil-id="${esc(fc.id)}" ${checked ? "checked" : ""}>
+              <span class="fossil-body">
+                <span class="fossil-title">${esc(fc.label)}</span>
+                <span class="fossil-meta">→ ${esc(fc.clade)}</span>
+                <small>${esc(fc.reference)}</small>
+              </span>
+            </label>`;
+          }).join("")}
+        </div>
       </div>
     </details>`;
 }
@@ -171,73 +174,85 @@ function evaluateScopedTaxaReadiness(manuscriptId) {
   return { total: list.length, ready };
 }
 
-function renderDeliverableChips(m, cophStats, fossilDone, ckStats) {
+function renderDeliverableMetrics(m, cophStats, fossilDone, ckStats) {
   const kind = resolveManuscriptKind(m);
   if (!kind) return "";
 
-  const chip = (label, tone = "", title = "") =>
-    `<span class="ms-chip${tone ? " " + tone : ""}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}</span>`;
+  const kv = (label, value, tone = "", title = "") =>
+    `<span${title ? ` title="${esc(title)}"` : ""}>${esc(label)} <b${tone ? ` class="${tone}"` : ""}>${esc(value)}</b></span>`;
 
-  const chips = [];
+  const items = [];
   if (kind === "ms1") {
     const { total, ready } = evaluateScopedTaxaReadiness(m.id);
-    chips.push(chip(
-      `spp. nov. prontas: ${ready}/${total}`,
-      total > 0 && ready === total ? "ok" : (total > 0 ? "blue" : ""),
+    items.push(kv(
+      "spp. nov. prontas",
+      `${ready}/${total}`,
+      total > 0 && ready === total ? "ms-ok" : "",
       "Espécies candidatas com prontidão ICN/MycoBank completa (evaluateTaxonReadiness)",
     ));
-    chips.push(chip(
-      `Culturas validadas: ${cophStats.validatedCultures}`,
-      cophStats.validatedCultures > 0 ? "ok" : "",
+    items.push(kv(
+      "Culturas validadas",
+      String(cophStats.validatedCultures),
+      cophStats.validatedCultures > 0 ? "ms-ok" : "",
       "Culturas de Hemiptera confirmadas por sequência",
     ));
-    chips.push(chip(
-      `INPA-Fungos: ${cophStats.inpaFungos}`,
-      cophStats.inpaFungos > 0 ? "ok" : "",
+    items.push(kv(
+      "INPA-Fungos",
+      String(cophStats.inpaFungos),
+      cophStats.inpaFungos > 0 ? "ms-ok" : "",
       "Culturas depositadas na coleção INPA-Fungos",
     ));
   } else if (kind === "ms2") {
-    chips.push(chip(
-      `Genomas fungo: ${cophStats.fungusGenome}`,
-      cophStats.fungusGenome > 0 ? "ok" : "",
+    items.push(kv(
+      "Genomas fungo",
+      String(cophStats.fungusGenome),
+      cophStats.fungusGenome > 0 ? "ms-ok" : "",
       "Espécimes Hemiptera com genoma fúngico sequenciado/montado/BUSCO/GenBank",
     ));
-    chips.push(chip(
-      `Sequências / NCBI: ${cophStats.publicSeqs}`,
-      cophStats.publicSeqs > 0 ? "ok" : "",
+    items.push(kv(
+      "Seqs/NCBI",
+      String(cophStats.publicSeqs),
+      cophStats.publicSeqs > 0 ? "ms-ok" : "",
       "Coletas Hemiptera com acessos GenBank ou genoma depositado",
     ));
-    chips.push(chip(
-      `Calibrações fósseis: ${fossilDone}/${FOSSIL_CALIBRATIONS.length}`,
-      fossilDone === FOSSIL_CALIBRATIONS.length ? "ok" : "warn",
+    items.push(kv(
+      "Fósseis",
+      `${fossilDone}/${FOSSIL_CALIBRATIONS.length}`,
+      fossilDone === FOSSIL_CALIBRATIONS.length ? "ms-ok" : "ms-warn",
       "Clados das 2 calibrações fósseis obrigatórias no Dataset 1 (Obj. 3)",
     ));
     if (ckStats.dataset1Count > 0) {
-      chips.push(chip(
-        `Dataset 1: ${ckStats.dataset1Count}/${ckStats.total}`,
-        "blue",
+      items.push(kv(
+        "Dataset 1",
+        `${ckStats.dataset1Count}/${ckStats.total}`,
+        "",
         "Espécies do Checklist Global marcadas para o Dataset 1",
       ));
     }
   } else if (kind === "ms3") {
-    chips.push(chip(
-      `Par cofilogenia ✓: ${cophStats.pairedReady}`,
-      cophStats.pairedReady > 0 ? "ok" : "warn",
+    items.push(kv(
+      "Pares cofilogenia",
+      String(cophStats.pairedReady),
+      cophStats.pairedReady > 0 ? "ms-ok" : "ms-warn",
       "Cadáveres Hemiptera com genoma fúngico montado + genoma hospedeiro pronto (Obj. 5)",
     ));
-    chips.push(chip(
-      `DNA Hospedeiro: ${cophStats.hostDna}`,
-      cophStats.hostDna > 0 ? "blue" : "",
+    items.push(kv(
+      "DNA hosp.",
+      String(cophStats.hostDna),
+      "",
       "Extrações de DNA do hospedeiro Hemiptera concluídas",
     ));
-    chips.push(chip(
-      `Genomas Hospedeiro: ${cophStats.hostGenome}`,
-      cophStats.hostGenome > 0 ? "ok" : "",
+    items.push(kv(
+      "Genomas hosp.",
+      String(cophStats.hostGenome),
+      cophStats.hostGenome > 0 ? "ms-ok" : "",
       "Genomas de hospedeiros Hemiptera sequenciados/montados",
     ));
   }
 
-  return chips.length ? `<div class="ms-chips">${chips.join("")}</div>` : "";
+  return items.length
+    ? `<div class="ms-metrics">${items.join(`<span aria-hidden="true" style="color:var(--baseline);">·</span>`)}</div>`
+    : "";
 }
 
 function oaBadgeHtml(m) {
@@ -265,30 +280,40 @@ export function renderManuCards() {
 
   wrap.innerHTML = list.map(m => {
     const oaHtml = oaBadgeHtml(m);
-    const chipsHtml = renderDeliverableChips(m, cophStats, fossilDone, ckStats);
+    const metricsHtml = renderDeliverableMetrics(m, cophStats, fossilDone, ckStats);
+    const pct = m.progress ?? 0;
     return `<div class="card ecard">
       <div class="top">
         <h4>${esc(m.title)}</h4>
         ${oaHtml}
       </div>
-      <div class="meta"><b>${esc(m.period || "Período não definido")}</b></div>
-      <div class="meta">Alvo: ${esc(m.journals || "—")}</div>
-      ${chipsHtml}
+      <div class="meta">
+        <b>${esc(m.period || "Período não definido")}</b>${m.journals ? ` · ${esc(m.journals)}` : ""}
+      </div>
+      ${metricsHtml}
+      <div class="pbar" style="height:3px;"><i style="width:${pct}%"></i></div>
       <div class="prog-row">
-        <select class="stage-select" data-stage="${esc(m.id)}">
+        <select class="stage-select" data-stage="${esc(m.id)}" aria-label="Estágio do manuscrito">
           ${STAGES.map(s => `<option value="${s}" ${s === m.stage ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}
         </select>
-        <input type="range" min="0" max="100" step="5" value="${m.progress ?? 0}" data-prog="${esc(m.id)}">
-        <span class="pct">${m.progress ?? 0}%</span>
+        <input type="range" min="0" max="100" step="5" value="${pct}" data-prog="${esc(m.id)}" aria-label="Progresso percentual">
+        <span class="pct">${pct}%</span>
       </div>
-      <div class="pbar"><i style="width:${m.progress ?? 0}%"></i></div>
-      ${m.notes ? `<div class="notes">${esc(m.notes)}</div>` : ""}
-      <div class="foot"><button class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button></div>
+      ${m.notes ? `<details class="inline-disclosure"><summary>Escopo e notas</summary><div class="inline-disclosure-body">${esc(m.notes)}</div></details>` : ""}
+      <div class="foot"><button type="button" class="btn ghost sm" data-edit-manu="${esc(m.id)}">Editar</button></div>
     </div>`;
   }).join("");
 }
 
 /* ================= Carregamento idempotente de MS 1–3 ================= */
+
+function allProposalManuscriptsLoaded() {
+  const list = state.manuscripts || [];
+  return MANUSCRIPT_TEMPLATES.every(tpl => {
+    const tplNorm = normTxt(tpl.title);
+    return list.some(m => m && (m.templateKey === tpl.id || (normTxt(m.title || "") === tplNorm)));
+  });
+}
 
 export function loadProposalManuscripts() {
   if (!Array.isArray(state.manuscripts)) state.manuscripts = [];
@@ -352,7 +377,7 @@ export function renderManu() {
   const btnLoadMs = $("#btn-load-ms");
   if (btnAddTaxon) btnAddTaxon.hidden = manuSub !== "taxa";
   if (btnAddManu) btnAddManu.hidden = manuSub !== "manu";
-  if (btnLoadMs) btnLoadMs.hidden = manuSub !== "manu";
+  if (btnLoadMs) btnLoadMs.hidden = manuSub !== "manu" || allProposalManuscriptsLoaded();
 
   const hint = $("#manu-hint");
   if (hint && SUB_HINTS[manuSub]) hint.textContent = SUB_HINTS[manuSub];
@@ -389,8 +414,6 @@ export function initManu() {
   $("#manu-fossils")?.addEventListener("toggle", e => {
     if (e.target.matches("[data-fossil-details]")) {
       fossilsOpen = e.target.open;
-      const sum = e.target.querySelector("summary");
-      if (sum) sum.style.marginBottom = fossilsOpen ? "10px" : "0";
     }
   }, true);
 

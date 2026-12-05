@@ -26,6 +26,7 @@ import {
   state,
 } from "../state.js";
 import {
+  icon,
   markDirty,
   openModal,
   renderDirty,
@@ -357,16 +358,7 @@ function renderKPIs(entries) {
 
   const hasCrit = overdueCount > 0 || subOverdueCount > 0;
   const hasWarn = !hasCrit && toCheckCount > 0;
-  const checkStyle = hasCrit
-    ? `border-color: var(--critical); background: color-mix(in srgb, var(--critical) 8%, var(--surface-1));`
-    : hasWarn
-      ? `border-color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, var(--surface-1));`
-      : "";
-  const checkValStyle = hasCrit
-    ? `color: var(--critical);`
-    : hasWarn
-      ? `color: var(--warning);`
-      : "";
+  const checkTone = hasCrit ? " crit" : hasWarn ? " warn" : "";
 
   const checkParts = [];
   if (overdueCount) checkParts.push(`${overdueCount} atrasada${overdueCount === 1 ? "" : "s"}`);
@@ -374,30 +366,30 @@ function renderKPIs(entries) {
   if (subDueCount) checkParts.push(`${subDueCount} repique${subDueCount === 1 ? "" : "s"}`);
   const checkNote = checkParts.length
     ? checkParts.join(" · ")
-    : (week12Count ? `Sem atrasos · ${week12Count} em Sem 12+` : "Incubadora em dia ✓");
+    : (week12Count ? `Sem atrasos · ${week12Count} em Sem 12+` : "Incubadora em dia");
 
   return `
-    <div class="grid cols-4 cult-kpis" style="margin-bottom:14px;">
-      <div class="card tile clickable" role="button" tabindex="0" data-cult-kpi-filter="incubacao" style="cursor:pointer;" title="Filtrar culturas ativas em incubação">
-        <div class="label">Ativas em incubação</div>
-        <div class="value">${activeCount}</div>
-        <div class="note">${rtCount} RT · ${bodCount} BOD 25 °C${week12Count ? ` · ${week12Count} Sem 12+` : ""}</div>
-      </div>
-      <div class="card tile clickable" role="button" tabindex="0" data-cult-kpi-filter="checar" style="cursor:pointer; ${checkStyle}" title="Filtrar culturas para checar hoje ou atrasadas">
-        <div class="label">Para checar / atrasadas</div>
-        <div class="value" style="${checkValStyle}">${toCheckCount}</div>
-        <div class="note">${esc(checkNote)}</div>
-      </div>
-      <div class="card tile clickable" role="button" tabindex="0" data-cult-kpi-filter="validadas" style="cursor:pointer;" title="Filtrar culturas puras e validadas por sequência">
-        <div class="label">Puras &amp; validadas (seq.)</div>
-        <div class="value">${validatedCount}</div>
-        <div class="note">${pureNonContamCount} pura${pureNonContamCount === 1 ? "" : "s"}${pendingValCount ? ` · ${pendingValCount} aguardando seq.` : ""}</div>
-      </div>
-      <div class="card tile clickable" role="button" tabindex="0" data-cult-kpi-filter="depositadas" style="cursor:pointer;" title="Filtrar culturas depositadas (INPA-Fungos)">
-        <div class="label">Depositadas (INPA-Fungos)</div>
-        <div class="value">${depositedCount}</div>
-        <div class="note">${intlCount ? `${intlCount} com duplicata intl.` : "Coleção INPA-Fungos"}</div>
-      </div>
+    <div class="metric-strip cult-kpis">
+      <button type="button" class="metric-cell clickable" data-cult-kpi-filter="incubacao" title="Filtrar culturas ativas em incubação">
+        <span class="label">Ativas em incubação</span>
+        <span class="value">${activeCount}</span>
+        <span class="note">${rtCount} RT · ${bodCount} BOD 25 °C${week12Count ? ` · ${week12Count} Sem 12+` : ""}</span>
+      </button>
+      <button type="button" class="metric-cell clickable${checkTone}" data-cult-kpi-filter="checar" title="Filtrar culturas para checar hoje ou atrasadas">
+        <span class="label">Para checar / atrasadas</span>
+        <span class="value">${toCheckCount}</span>
+        <span class="note">${esc(checkNote)}</span>
+      </button>
+      <button type="button" class="metric-cell clickable${validatedCount > 0 ? " highlight" : ""}" data-cult-kpi-filter="validadas" title="Filtrar culturas puras e validadas por sequência">
+        <span class="label">Puras &amp; validadas (seq.)</span>
+        <span class="value">${validatedCount}</span>
+        <span class="note">${pureNonContamCount} pura${pureNonContamCount === 1 ? "" : "s"}${pendingValCount ? ` · ${pendingValCount} aguardando seq.` : ""}</span>
+      </button>
+      <button type="button" class="metric-cell clickable${depositedCount > 0 ? " highlight" : ""}" data-cult-kpi-filter="depositadas" title="Filtrar culturas depositadas (INPA-Fungos)">
+        <span class="label">Depositadas (INPA-Fungos)</span>
+        <span class="value">${depositedCount}</span>
+        <span class="note">${intlCount ? `${intlCount} com duplicata intl.` : "Coleção INPA-Fungos"}</span>
+      </button>
     </div>`;
 }
 
@@ -408,27 +400,45 @@ function renderCultureCard(entry) {
   const recentFive = checks.slice(0, 5);
   const altMedia = suggestAlternativeMedia(cult);
 
+  const hostGroupShort = parent?.hostGroup
+    ? grupoCurto(parent.hostGroup)
+    : (cult.hostGroup ? grupoCurto(cult.hostGroup) : "");
+
   const parentMeta = parent
     ? `<div class="meta">
-         <b>${esc(parent.code || "sem código")}</b>
+         <span class="code-mono">${esc(parent.code || "sem código")}</span>
          ${parent.currentId ? ` · ${italico(parent.currentId)}` : ""}
          ${parent.host ? ` · ${esc(parent.host)}` : ""}
+         ${hostGroupShort ? ` <span style="color:var(--muted);">(${esc(hostGroupShort)})</span>` : ""}
        </div>`
-    : `<div class="meta" style="color:var(--muted);">Sem espécime vinculado</div>`;
-
-  const hostPill = parent?.hostGroup
-    ? `<span class="tag-chip">${esc(grupoCurto(parent.hostGroup))}</span>`
-    : (cult.hostGroup ? `<span class="tag-chip">${esc(grupoCurto(cult.hostGroup))}</span>` : "");
+    : `<div class="meta" style="color:var(--muted);">Sem espécime vinculado${hostGroupShort ? ` · ${esc(hostGroupShort)}` : ""}</div>`;
 
   const methodShort = shortMethodLabel(cult.method);
   const lastCheckTxt = lastCheck
     ? `${fmtDate(lastCheck.d)} · Sem ${lastCheck.wk || "?"} · <b>${esc(lastCheck.s || "—")}</b>`
     : `Sem checagens desde ${fmtDate(cult.startDate)}`;
 
+  const protocolItems = [];
+  if (methodShort) protocolItems.push(`<span title="${esc(cult.method)}">${esc(methodShort)}</span>`);
+  if (cult.media) protocolItems.push(`<b>${esc(cult.media)}</b>`);
+  if (cult.antibiotics) protocolItems.push(`<span title="Antibiótico no meio">${esc(cult.antibiotics)}</span>`);
+
+  const depositItems = [];
+  if (cult.inpaFungosCode) {
+    depositItems.push(`<span style="display:inline-flex;align-items:center;gap:4px;" title="Código na coleção INPA-Fungos">${icon("archive", { size: 13 })} <span class="code-mono">${esc(cult.inpaFungosCode)}</span></span>`);
+  }
+  if (cult.intlDupCode) {
+    depositItems.push(`<span style="display:inline-flex;align-items:center;gap:4px;" title="Duplicata internacional">${icon("globe", { size: 13 })} <span class="code-mono">${esc(cult.intlDupCode)}</span></span>`);
+  }
+  if (cult.preservation) {
+    depositItems.push(`<span style="display:inline-flex;align-items:center;gap:4px;" title="Método de preservação">${icon("snowflake", { size: 13 })} ${esc(cult.preservation)}</span>`);
+  }
+  const subChip = subcultureChip(cult, info);
+
   const week12Banner = info.isWeek12Prompt
     ? `<div class="callout warn cult-week12">
          <div><b>Semana ${info.week}/12 na incubadora — decisão recomendada:</b> sem isolamento concluído após 12 semanas em <b>${esc(cult.media || "meio atual")}</b>. Arquive a placa ou teste um meio alternativo para linhagens recalcitrantes.</div>
-         <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+         <div class="cult-week12-actions">
            <button type="button" class="btn ghost sm" data-cult-archive="${esc(cult.id)}">Arquivar (sem crescimento)</button>
            <button type="button" class="btn primary sm" data-cult-alt="${esc(cult.id)}">Tentar meio alternativo (${esc(altMedia)})</button>
          </div>
@@ -437,14 +447,16 @@ function renderCultureCard(entry) {
 
   const historyHtml = checks.length
     ? `<details class="cult-checks">
-         <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--ink-2);">Histórico de checagens (${checks.length})</summary>
-         <div style="display:flex; flex-direction:column; gap:4px; margin-top:6px; font-size:12px; color:var(--ink-2);">
+         <summary>Histórico de checagens (${checks.length})</summary>
+         <ul class="cult-checks-list">
            ${recentFive.map(ch => `
-             <div style="padding:4px 8px; border-radius:6px; background:var(--page); border:1px solid var(--border); overflow-wrap:anywhere;">
-               <span class="coords">${fmtDate(ch.d)}</span> · <b>Sem ${esc(ch.wk ?? "?")}</b> · ${esc(ch.s || "—")}${ch.n ? ` · ${esc(ch.n)}` : ""}
-             </div>`).join("")}
-           ${checks.length > 5 ? `<div class="coords">Mostrando as 5 mais recentes de ${checks.length} checagens.</div>` : ""}
-         </div>
+             <li class="cult-check-row">
+               <span class="coords">${fmtDate(ch.d)}</span>
+               <span><b>Sem ${esc(ch.wk ?? "?")}</b></span>
+               <span>${esc(ch.s || "—")}${ch.n ? ` · ${esc(ch.n)}` : ""}</span>
+             </li>`).join("")}
+         </ul>
+         ${checks.length > 5 ? `<div class="coords" style="margin-top:6px;">Mostrando as 5 mais recentes de ${checks.length} checagens.</div>` : ""}
        </details>`
     : "";
 
@@ -452,32 +464,35 @@ function renderCultureCard(entry) {
     ? "btn primary sm"
     : "btn ghost sm";
 
+  const cardTone = (info.isActive && info.isOverdue) || (info.subcultureDue && info.subcultureDaysLeft < 0)
+    ? " overdue"
+    : info.isWeek12Prompt || (info.isActive && info.isDue) || info.subcultureDue
+      ? " due"
+      : getValidationStatus(cult) === "confirmado"
+        ? " validated"
+        : "";
+
   return `
-    <article class="card ecard cult-card" data-cult-id="${esc(cult.id)}">
+    <article class="ecard cult-card${cardTone}" data-cult-id="${esc(cult.id)}">
       <div class="top">
-        <h4>${esc(cult.code || "Sem código")}</h4>
+        <h4><span class="code-mono">${esc(cult.code || "Sem código")}</span></h4>
         ${phaseBadge(cult.phase)}
         ${incubationBadges(info)}
       </div>
       ${parentMeta}
-      <div class="tag-row">
-        ${hostPill}
-        ${methodShort ? `<span class="tag-chip" title="${esc(cult.method)}">${esc(methodShort)}</span>` : ""}
-        ${cult.media ? `<span class="tag-chip"><b>${esc(cult.media)}</b></span>` : ""}
-        ${cult.antibiotics ? `<span class="tag-chip" title="Antibiótico no meio">${esc(cult.antibiotics)}</span>` : ""}
+      <div class="ms-metrics">
+        ${protocolItems.length ? `<span>${protocolItems.join(" · ")}</span>` : ""}
         ${validationBadge(cult)}
-        ${cult.inpaFungosCode ? `<span class="tag-chip" title="Código na coleção INPA-Fungos">🏛 ${esc(cult.inpaFungosCode)}</span>` : ""}
-        ${cult.intlDupCode ? `<span class="tag-chip" title="Duplicata internacional">🌐 ${esc(cult.intlDupCode)}</span>` : ""}
-        ${cult.preservation ? `<span class="tag-chip" title="Método de preservação">❄ ${esc(cult.preservation)}</span>` : ""}
-        ${subcultureChip(cult, info)}
+        ${depositItems.join("")}
+        ${subChip}
       </div>
       <div class="meta">
-        Início: <b>${fmtDate(cult.startDate)}</b> · Última checagem: ${lastCheckTxt}
+        Início: <span class="when">${fmtDate(cult.startDate)}</span> · Última checagem: ${lastCheckTxt}
       </div>
       ${week12Banner}
       ${cult.notes ? `<div class="notes">${esc(cult.notes)}</div>` : ""}
       <div class="foot">
-        <button type="button" class="${checkBtnCls}" data-cult-check="${esc(cult.id)}">✓ Checar hoje</button>
+        <button type="button" class="${checkBtnCls}" data-cult-check="${esc(cult.id)}">${icon("check", { size: 13 })} Checar hoje</button>
         <button type="button" class="btn ghost sm" data-cult-edit="${esc(cult.id)}">Editar</button>
       </div>
       ${historyHtml}
@@ -536,47 +551,50 @@ function renderMediaSuccessMatrix(entries) {
     const vPct = fmtPct(val, att);
     return val > 0 ? `<b>${pPct}%</b> <span class="coords">(${vPct}% val.)</span>` : `<b>${pPct}%</b>`;
   };
+  const totalPurePct = fmtPct(totalPure, totalAttempts);
 
   return `
-    <div class="blk-row">
-      <h3 class="blk">Matriz de sucesso: Subordem × Meio de cultura</h3>
-      <span class="hint">Pronta para tabela do Manuscrito 1 e tese (taxa = puras não contaminantes / tentativas)</span>
-    </div>
-    <div class="card">
-      <div class="tblwrap">
-        <table class="tbl">
-          <thead>
-            <tr>
-              <th>Subordem do hospedeiro</th>
-              <th>Meio</th>
-              <th class="num">Tentativas</th>
-              <th class="num">Puras</th>
-              <th class="num">Validadas (seq.)</th>
-              <th class="num">Taxa de sucesso (%)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.map(r => `
+    <details class="calm-details">
+      <summary>
+        <span>Matriz de sucesso (Subordem × Meio) · ${totalAttempts} ${totalAttempts === 1 ? "tentativa" : "tentativas"} · ${totalPurePct}% puras</span>
+      </summary>
+      <div class="calm-details-body">
+        <div class="hint">Pronta para tabela do Manuscrito 1 e tese (taxa = puras não contaminantes / tentativas).</div>
+        <div class="tblwrap">
+          <table class="tbl">
+            <thead>
               <tr>
-                <td>${esc(r.suborder)}</td>
-                <td><b>${esc(r.media)}</b></td>
-                <td class="num">${r.attempts}</td>
-                <td class="num">${r.pure}</td>
-                <td class="num">${r.validated}</td>
-                <td class="num">${fmtRateCell(r.pure, r.validated, r.attempts)}</td>
-              </tr>`).join("")}
-            <tr style="border-top:2px solid var(--baseline); font-weight:650;">
-              <td>Total geral</td>
-              <td>Todos os meios</td>
-              <td class="num">${totalAttempts}</td>
-              <td class="num">${totalPure}</td>
-              <td class="num">${totalValidated}</td>
-              <td class="num">${fmtRateCell(totalPure, totalValidated, totalAttempts)}</td>
-            </tr>
-          </tbody>
-        </table>
+                <th>Subordem do hospedeiro</th>
+                <th>Meio</th>
+                <th class="num">Tentativas</th>
+                <th class="num">Puras</th>
+                <th class="num">Validadas (seq.)</th>
+                <th class="num">Taxa de sucesso (%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td>${esc(r.suborder)}</td>
+                  <td><b>${esc(r.media)}</b></td>
+                  <td class="num">${r.attempts}</td>
+                  <td class="num">${r.pure}</td>
+                  <td class="num">${r.validated}</td>
+                  <td class="num">${fmtRateCell(r.pure, r.validated, r.attempts)}</td>
+                </tr>`).join("")}
+              <tr style="border-top:2px solid var(--baseline); font-weight:650;">
+                <td>Total geral</td>
+                <td>Todos os meios</td>
+                <td class="num">${totalAttempts}</td>
+                <td class="num">${totalPure}</td>
+                <td class="num">${totalValidated}</td>
+                <td class="num">${fmtRateCell(totalPure, totalValidated, totalAttempts)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>`;
+    </details>`;
 }
 
 function buildEntries() {
@@ -700,6 +718,7 @@ function bindContainerEvents(containerEl) {
 
   containerEl.addEventListener("keydown", e => {
     if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
     const kpiBtn = e.target.closest("[data-cult-kpi-filter]");
     if (kpiBtn) {
       e.preventDefault();
@@ -755,11 +774,10 @@ export function renderCultures(containerEl) {
             ${esc(lbl)} (${filterCounts[k]})
           </button>`).join("")}
       </div>
-      <div style="display:flex; gap:8px; align-items:center; flex:1 1 240px; min-width:0;">
+      <div style="display:flex; gap:8px; align-items:center; flex:1 1 220px; min-width:0;">
         <input type="search" data-cult-search value="${esc(cultQuery)}"
           placeholder="Buscar código, espécime, meio, INPA-Fungos…"
-          style="flex:1; min-width:140px; font-family:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-1); color:var(--ink-1);">
-        <button type="button" class="btn primary sm" data-cult-action="new" style="white-space:nowrap;">+ Nova cultura</button>
+          style="flex:1; min-width:160px; font-family:inherit; font-size:13px; padding:7px 11px; border:1px solid var(--border); border-radius:9px; background:var(--surface-1); color:var(--ink-1);">
       </div>
     </div>
     <div data-cult-results>

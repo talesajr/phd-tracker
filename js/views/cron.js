@@ -2,19 +2,20 @@
 import { CURQ, QUARTERS } from "../config.js";
 import { esc, uid } from "../norm.js";
 import { save, state } from "../state.js";
-import { $, markDirty, openModal, registerView, renderDirty, toast } from "../ui.js";
+import { $, icon, markDirty, openModal, registerView, renderDirty, toast } from "../ui.js";
 
 export function renderGantt() {
   const t = $("#gantt");
   const years = {};
   QUARTERS.forEach(q => { const y = q.slice(0, 4); (years[y] ??= []).push(q); });
-  let html = `<tr><th style="text-align:left; position:sticky; left:0; z-index:3; background:var(--surface-1);">Atividade</th>`;
+  let html = `<thead><tr><th style="text-align:left; position:sticky; left:0; z-index:3; background:var(--surface-1);">Atividade</th>`;
   html += Object.entries(years).map(([y, qs]) => `<th colspan="${qs.length}">${y}</th>`).join("");
   html += `</tr><tr><th style="position:sticky; left:0; z-index:3; background:var(--surface-1);"></th>`;
   html += QUARTERS.map(q => `<th class="${q === CURQ ? "cur" : ""}">Q${q.slice(-1)}</th>`).join("");
-  html += `</tr>`;
+  html += `</tr></thead><tbody>`;
+  const milestoneMark = `<span class="milestone-mark" style="color:var(--ochre);margin-right:5px;" title="Marco importante">${icon("spark", { size: 12 })}</span>`;
   state.activities.forEach(act => {
-    html += `<tr><td class="act" data-edit="${act.id}" title="${esc(act.name)} — clique para renomear/excluir"><span class="${act.milestone ? "milestone" : ""}">${act.milestone ? "★ " : ""}${esc(act.name)}</span></td>`;
+    html += `<tr><td class="act" data-edit="${act.id}" title="${esc(act.name)} — clique para renomear/excluir"><span class="${act.milestone ? "milestone" : ""}">${act.milestone ? milestoneMark : ""}${esc(act.name)}</span></td>`;
     QUARTERS.forEach(q => {
       const st = act.quarters[q] || "";
       html += `<td class="q ${st} ${q === CURQ ? "curq" : ""}" data-act="${act.id}" data-q="${q}"></td>`;
@@ -24,6 +25,7 @@ export function renderGantt() {
   if (!state.activities.length) {
     html += `<tr><td class="act" style="color:var(--muted);">Nenhuma atividade</td><td colspan="${QUARTERS.length}" style="padding:10px 14px; color:var(--muted); font-size:12.5px;">Use “+ Atividade” para começar — ou entre na sua conta para carregar seus dados.</td></tr>`;
   }
+  html += `</tbody>`;
   t.innerHTML = html;
 }
 
@@ -56,7 +58,7 @@ export function initCron() {
         title: "Editar atividade",
         fields: [
           { key: "name", label: "Nome da atividade", required: true },
-          { key: "milestone", label: "Marco importante (★)", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
+          { key: "milestone", label: "Marco importante", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
         ],
         values: { name: act.name, milestone: act.milestone ? "yes" : "no" },
         dirtyLists: ["activities"],
@@ -77,7 +79,7 @@ export function initCron() {
       title: "Nova atividade",
       fields: [
         { key: "name", label: "Nome da atividade", required: true },
-        { key: "milestone", label: "Marco importante (★)", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
+        { key: "milestone", label: "Marco importante", type: "select", options: [["no", "Não"], ["yes", "Sim"]] },
       ],
       dirtyLists: ["activities"],
       saveViews: ["cron", "dash"],

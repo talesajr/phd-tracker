@@ -7,7 +7,7 @@ import {
 import { GRANT_STATUS } from "../config.js";
 import { esc, fmtDate, isSafeHttpUrl, normTxt, uid } from "../norm.js";
 import { getUsdBrl, setSetting, state } from "../state.js";
-import { $, markDirty, openModal, registerView, renderDirty, toast } from "../ui.js";
+import { $, icon, markDirty, openModal, registerView, renderDirty, toast } from "../ui.js";
 import { exportExpensesCSV, inferTripBucket, openExpenseEditor } from "./dossier.js";
 
 const BUCKET_MAP = new Map(PROPOSAL_BUCKETS.map(b => [b.id, b]));
@@ -208,14 +208,14 @@ function burnBarsHtml(proposalUsd, planUsd, actualUsd) {
   const pctReal = Math.max(0, (100 * actualUsd) / proposalUsd);
   const planCls = pctPlan > 100 ? "warn" : "";
   const realCls = pctReal > 100 ? "crit" : "good";
-  return `<div style="margin-top:6px;display:grid;gap:3px;max-width:250px;">
-    <div class="burn-bar" title="Planejado em expedições (${Math.round(pctPlan)}% do previsto — inclui viagens custeadas por projetos/orientadores)">
-      <span class="coords" style="width:34px;">Plan.</span>
+  return `<div style="margin-top:6px;display:grid;gap:4px;max-width:240px;">
+    <div class="burn-bar" title="Planejado em expedições (${Math.round(pctPlan)}% do previsto)">
+      <span class="coords" style="width:32px;">Plan.</span>
       <span class="pbar"><i class="${planCls}" style="width:${Math.min(100, pctPlan).toFixed(1)}%"></i></span>
       <span class="coords" style="width:34px;text-align:right;">${Math.round(pctPlan)}%</span>
     </div>
-    <div class="burn-bar" title="Gasto real registrado (${Math.round(pctReal)}% do previsto — prestação de contas opcional)">
-      <span class="coords" style="width:34px;">Real</span>
+    <div class="burn-bar" title="Gasto real registrado (${Math.round(pctReal)}% do previsto)">
+      <span class="coords" style="width:32px;">Real</span>
       <span class="pbar"><i class="${realCls}" style="width:${Math.min(100, pctReal).toFixed(1)}%"></i></span>
       <span class="coords" style="width:34px;text-align:right;">${Math.round(pctReal)}%</span>
     </div>
@@ -234,18 +234,26 @@ export function renderGrants() {
   wrap.innerHTML = state.grants.map(g => {
     const [cls, lbl] = GRANT_STATUS[g.status] || ["", g.status];
     const amtTxt = formatGrantAmount(g);
+    const agencyParts = [
+      g.agency ? `<b>${esc(g.agency)}</b>` : "",
+      g.holder ? `Titular: ${esc(g.holder)}` : "",
+    ].filter(Boolean).join(" · ");
+    const amountParts = [
+      amtTxt ? `Valor: <span class="code-mono">${esc(amtTxt)}</span>` : "",
+      g.deadline ? `Prazo: <span class="when">${fmtDate(g.deadline)}</span>` : "",
+    ].filter(Boolean).join(" · ");
     return `<div class="card ecard">
       <div class="top">
         <h4>${esc(g.name)}</h4>
         <span class="badge ${cls}"><i></i>${esc(lbl)}</span>
       </div>
-      <div class="meta"><b>${esc(g.agency)}</b> · Titular: ${esc(g.holder)}</div>
+      ${agencyParts ? `<div class="meta">${agencyParts}</div>` : ""}
       ${g.covers ? `<div class="meta">Cobre: ${esc(g.covers)}</div>` : ""}
-      <div class="meta">${amtTxt ? `Valor: <b>${esc(amtTxt)}</b> · ` : ""}Prazo: <b>${fmtDate(g.deadline)}</b></div>
+      ${amountParts ? `<div class="meta">${amountParts}</div>` : ""}
       ${g.notes ? `<div class="notes">${esc(g.notes)}</div>` : ""}
       <div class="foot"><button class="btn ghost sm" data-edit-grant="${esc(g.id)}">Editar</button></div>
     </div>`;
-  }).join("") || `<div class="empty">Nenhum financiamento cadastrado.</div>`;
+  }).join("") || `<div class="card"><div class="fila-empty">Nenhum financiamento cadastrado ainda.</div></div>`;
 }
 
 export function renderCosts() {
@@ -306,25 +314,25 @@ export function renderCosts() {
 
   const bodyHtml = rows.length
     ? rows.join("")
-    : `<tr><td colspan="5" class="empty" style="border:0">Nenhum item de custo previsto cadastrado — adicione as rubricas da proposta em “+ Item de custo”.</td></tr>`;
+    : `<tr><td colspan="5" class="fila-empty" style="border:0;padding:8px 2px;">Nenhum item de custo previsto cadastrado — adicione rubricas em “+ Item de custo”.</td></tr>`;
 
-  t.innerHTML = `<tr>
+  t.innerHTML = `<thead><tr>
       <th>Item / Rubrica</th>
       <th class="num">Previsto (Proposta)</th>
       <th class="num" title="Soma dos orçamentos planejados das expedições (inclui viagens custeadas por projetos/orientadores)">Planejado (Expedições)</th>
       <th class="num" title="Soma dos lançamentos opcionais na tabela de Gastos reais / Prestação de contas">Gasto real (Opcional)</th>
       <th></th>
-    </tr>`
-    + bodyHtml
-    + `<tr>
+    </tr></thead>
+    <tbody>${bodyHtml}</tbody>
+    <tfoot><tr style="border-top:1px solid var(--baseline);">
       <td style="font-weight:650;">Total
-        <div class="coords" style="white-space:normal;font-weight:400;">Planejado (estimativas de expedições) e Gasto real (prestação de contas opcional) são acompanhados em separado · US$ 1 = R$ ${fmtFx(usdBrl)}</div>
+        <div class="coords" style="white-space:normal;font-weight:400;">Planejado e Gasto real acompanhados em separado · US$ 1 = R$ ${fmtFx(usdBrl)}</div>
       </td>
       <td class="num" style="font-weight:650;">${fmtUsd(totalPrevUsd)}<div class="coords">≈ ${fmtBrl(totalPrevUsd * usdBrl)}</div></td>
       <td class="num" style="font-weight:650;">${totPlan.brl > 0 ? `${fmtUsd(totPlan.usd)}<div class="coords">${fmtBrl(totPlan.brl)}</div>` : "—"}</td>
       <td class="num" style="font-weight:650;">${totReal.brl > 0 ? `${fmtUsd(totReal.usd)}<div class="coords">${fmtBrl(totReal.brl)}</div>` : "—"}</td>
       <td></td>
-    </tr>`;
+    </tr></tfoot>`;
 }
 
 export function renderExpenses() {
@@ -336,9 +344,10 @@ export function renderExpenses() {
 
   if (!exps.length) {
     if (resumo) {
-      resumo.innerHTML = "Opcional: registre aqui apenas despesas que você precisa acompanhar no bolso próprio ou comprovar em prestação de contas (FAPEAM, CNPq, Villum etc.). Viagens pagas diretamente por orientadores não precisam ser lançadas.";
+      resumo.textContent = "";
+      resumo.hidden = true;
     }
-    t.innerHTML = `<tr><td class="empty" style="border:0">Nenhum gasto real lançado ainda. Este controle é <b>totalmente opcional</b> — útil para despesas pessoais, pedidos de reembolso ou prestação de contas com NF/recibo.</td></tr>`;
+    t.innerHTML = `<tbody><tr><td class="fila-empty" style="border:0;padding:4px 0;">Nenhum gasto real lançado — controle opcional para reembolsos e prestação de contas (NF/recibo).</td></tr></tbody>`;
     return;
   }
 
@@ -354,13 +363,14 @@ export function renderExpenses() {
   });
 
   if (resumo) {
-    resumo.innerHTML = `<b>${exps.length}</b> ${exps.length === 1 ? "lançamento" : "lançamentos"} · Total: <b>${fmtBrlExact(totBrl)}</b> (≈ ${fmtUsd(totUsd)} a R$ ${fmtFx(usdBrl)})`
+    resumo.hidden = false;
+    resumo.innerHTML = `<b>${exps.length}</b> ${exps.length === 1 ? "lançamento" : "lançamentos"} · Total: <span class="code-mono">${fmtBrlExact(totBrl)}</span> (≈ ${fmtUsd(totUsd)} a R$ ${fmtFx(usdBrl)})`
       + (pendCount ? ` · <span class="badge b-warn"><i></i>${pendCount} ${pendCount === 1 ? "reembolso pendente" : "reembolsos pendentes"} (${fmtBrlExact(pendBrl)})</span>` : "");
   }
 
   const tripById = new Map((state.trips || []).map(tr => [tr.id, tr]));
 
-  t.innerHTML = `<tr>
+  t.innerHTML = `<thead><tr>
       <th>Data</th>
       <th>Descrição / Expedição</th>
       <th>Rubrica / Categoria</th>
@@ -370,7 +380,7 @@ export function renderExpenses() {
       <th class="num">R$</th>
       <th class="num">≈ US$</th>
       <th></th>
-    </tr>`
+    </tr></thead><tbody>`
     + exps.map(e => {
       const a = expenseAmounts(e, usdBrl);
       const trip = e.tripId ? tripById.get(e.tripId) : null;
@@ -381,12 +391,12 @@ export function renderExpenses() {
       const refRaw = String(e.receiptRef || "").trim();
       const refHtml = refRaw
         ? (isSafeHttpUrl(refRaw)
-          ? `<a href="${esc(refRaw)}" target="_blank" rel="noopener">Abrir comprovante ↗</a>`
+          ? `<a href="${esc(refRaw)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;">Comprovante ${icon("external", { size: 12 })}</a>`
           : `<span>${esc(refRaw)}</span>`)
         : `<span class="coords">—</span>`;
 
       return `<tr>
-        <td style="white-space:nowrap;">${fmtDate(e.date)}</td>
+        <td class="when" style="white-space:nowrap;">${fmtDate(e.date)}</td>
         <td>
           <b>${esc(e.description || "Despesa sem descrição")}</b>
           ${trip ? `<div class="coords" style="white-space:normal;">${esc(trip.title)}</div>` : ""}
@@ -406,7 +416,7 @@ export function renderExpenses() {
         <td class="num">${fmtUsd(a.usd)}</td>
         <td class="num"><button type="button" class="btn ghost sm" data-edit-exp="${esc(e.id)}">Editar</button></td>
       </tr>`;
-    }).join("");
+    }).join("") + `</tbody>`;
 }
 
 export function renderFund() {

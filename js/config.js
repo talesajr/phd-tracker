@@ -113,11 +113,11 @@ export const STAGES = [
 ];
 
 export const TRIP_TYPES = {
-  campo: "🌿 Campo",
-  "herbário": "🏛 Herbário",
-  congresso: "🎤 Congresso",
-  "estágio": "✈️ Estágio",
-  outra: "📌 Outra",
+  campo: "Campo",
+  "herbário": "Herbário",
+  congresso: "Congresso",
+  "estágio": "Estágio",
+  outra: "Outra",
 };
 
 /* Classes e ordens de Arthropoda (optgroups do dropdown "Grupo do hospedeiro"). */

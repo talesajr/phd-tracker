@@ -6,11 +6,10 @@ import {
   PREF_DASH_LAB_HEMI,
   qLabel,
   TRIP_STATUS,
-  TRIP_TYPES,
 } from "../config.js";
 import { ehHemiptera, esc, fmtDate, hojeLocal } from "../norm.js";
 import { cophylogenyStats, lsGet, lsSet, state } from "../state.js";
-import { $, registerView, switchView } from "../ui.js";
+import { $, icon, registerView, switchView, tripTypeIcon } from "../ui.js";
 import { openCultureCheckModal } from "./cultures.js";
 import {
   getActionQueue,
@@ -102,15 +101,15 @@ export function renderDashFila() {
 
   if (subEl) {
     if (!filaAtual.length) {
-      subEl.textContent = "Tudo em dia nesta semana ✓";
+      subEl.textContent = "";
     } else {
-      const base = `${filaAtual.length} ${filaAtual.length === 1 ? "pendência" : "pendências"} nos próximos 45 dias`;
+      const base = `${filaAtual.length} ${filaAtual.length === 1 ? "pendência" : "pendências"} nos próximos 45d`;
       subEl.textContent = nErr ? `${base} · ${nErr} ${nErr === 1 ? "urgente" : "urgentes"}` : base;
     }
   }
 
   if (!filaAtual.length) {
-    listEl.innerHTML = `<div class="empty">Nenhuma checagem BOD, empréstimo de herbário, licença ou deadline urgente nos próximos 45 dias.</div>`;
+    listEl.innerHTML = `<div class="fila-empty">Tudo em dia nesta semana · sem pendências nos próximos 45d</div>`;
     return;
   }
 
@@ -119,9 +118,9 @@ export function renderDashFila() {
     warn: ["b-warn", "Atenção"],
     info: ["b-blue", "Aviso"],
   };
-  listEl.innerHTML = `<div class="fila-list">${filaAtual.map((it, i) => {
+  const renderRow = (it, i) => {
     const [cls, lbl] = sevMeta[it?.severity] || sevMeta.info;
-    return `<button type="button" class="fila-item" data-fila-idx="${i}">
+    return `<button type="button" class="fila-row" data-fila-idx="${i}">
       <span class="badge ${cls}"><i></i>${lbl}</span>
       <span class="fila-body">
         <span class="fila-title">${esc(it?.title || "")}</span>
@@ -129,7 +128,18 @@ export function renderDashFila() {
       </span>
       ${it?.dueISO ? `<span class="when">${fmtDate(it.dueISO)}</span>` : ""}
     </button>`;
-  }).join("")}</div>`;
+  };
+
+  const visible = filaAtual.slice(0, 4);
+  const overflow = filaAtual.slice(4);
+  const moreHtml = overflow.length
+    ? `<details class="inline-disclosure" style="margin-top:6px;">
+        <summary>Ver mais ${overflow.length} ${overflow.length === 1 ? "pendência" : "pendências"}</summary>
+        <div class="fila-list">${overflow.map((it, idx) => renderRow(it, idx + 4)).join("")}</div>
+      </details>`
+    : "";
+
+  listEl.innerHTML = `<div class="fila-list">${visible.map((it, i) => renderRow(it, i)).join("")}</div>${moreHtml}`;
 }
 
 export function renderDashDeliverables() {
@@ -162,15 +172,15 @@ export function renderDashDeliverables() {
       sub: "mine",
       label: "Pares Cofilogenia (Fungo + Hospedeiro)",
       value: `${st.pairedReady}`,
-      note: st.pairedReady > 0 ? "Par fungo + hospedeiro pronto ✓" : "Genomas pareados (Obj. 5)",
+      note: st.pairedReady > 0 ? "Par fungo + hospedeiro pronto" : "Genomas pareados (Obj. 5)",
       highlight: st.pairedReady > 0,
     },
   ];
   box.innerHTML = tiles.map(t => `
-    <button type="button" class="deliv-tile${t.highlight ? " highlight" : ""}" data-dash-coll-sub="${t.sub}">
-      <span class="deliv-label">${esc(t.label)}</span>
-      <span class="deliv-val">${esc(t.value)}</span>
-      <span class="deliv-note">${esc(t.note)}</span>
+    <button type="button" class="metric-cell clickable${t.highlight ? " highlight" : ""}" data-dash-coll-sub="${t.sub}">
+      <span class="label">${esc(t.label)}</span>
+      <span class="value">${esc(t.value)}</span>
+      <span class="note">${esc(t.note)}</span>
     </button>`).join("");
 }
 
@@ -218,7 +228,7 @@ export function renderDashLab() {
     ${linha("DNA Hospedeiro", total, hostDnaOk, 0, hostDnaFail, `DNA do hospedeiro: ${hostDnaOk} extraídos, ${hostDnaFail} falharam, de ${total} coletas`)}
     ${linha("Genoma Hospedeiro", total, hostSeqOk, hostSeqMid, hostSeqFail, `Genoma do hospedeiro: ${hostSeqOk} montados/sequenciados, ${hostSeqMid} enviados/COI, ${hostSeqFail} falharam, de ${total} coletas`)}
     <div class="lab-linha lab-cophylo" title="${esc(pairedTip)}">
-      <span class="lab-rot">Pares Cofilogenia${paired > 0 ? ` <span class="cophylo-badge">Obj. 5 ✓</span>` : ""}</span>
+      <span class="lab-rot">Pares Cofilogenia${paired > 0 ? ` <span class="cophylo-badge">Obj. 5</span>` : ""}</span>
       <span class="lab-barra" role="img" aria-label="${esc(pairedTip)}">
         ${paired ? `<i class="ok" style="width:${pctPaired}%"></i>` : ""}
       </span>
@@ -226,7 +236,7 @@ export function renderDashLab() {
     </div>
     <div class="lab-legenda"><span><i class="ok"></i>concluído</span><span><i class="meio"></i>em andamento / PCR ok</span><span><i class="falha"></i>falhou</span>
       <span class="lab-gb">GenBank: <b>${comAcesso}</b> ${comAcesso === 1 ? "coleta" : "coletas"} com acesso</span></div>`
-    : `<div class="empty">${dashLabSoHemiptera && state.collections.length ? "Nenhuma coleta em Hemiptera ainda — desmarque “Só Hemiptera” para ver todas." : "Nenhuma coleta ainda."}</div>`;
+    : `<div class="fila-empty">${dashLabSoHemiptera && state.collections.length ? "Nenhuma coleta em Hemiptera ainda — desmarque “Só Hemiptera” para ver todas." : "Nenhuma coleta registrada ainda."}</div>`;
 }
 
 export function renderDash() {
@@ -241,20 +251,43 @@ export function renderDash() {
     .filter(t => t.start && t.start >= hojeLocal() && t.status !== "cancelada" && t.status !== "concluida")
     .sort((a, b) => a.start < b.start ? -1 : 1)[0];
 
+  const nColl = state.collections.length;
+  const nFoto = state.collections.filter(c => c.photographed === "sim").length;
+  const nVou = state.collections.filter(c => c.voucher).length;
+  const nHemi = state.collections.filter(c => (c.hostGroup || "").startsWith("Hemiptera")).length;
+
   $("#dash-tiles").innerHTML = `
-    <div class="card tile"><div class="label">Até a defesa</div><div class="value">${daysLeft.toLocaleString("pt-BR")}</div><div class="note">dias · previsão jun/2030</div></div>
-    <div class="card tile" role="button" tabindex="0" data-dash-nav="cron" style="cursor:pointer;"><div class="label">Cronograma cumprido</div><div class="value">${pctDone}%</div><div class="note">${doneCells} de ${totalCells} células concluídas</div></div>
-    <div class="card tile" role="button" tabindex="0" data-dash-nav="fund" style="cursor:pointer;"><div class="label">Financiamentos ativos</div><div class="value">${activeGrants}</div><div class="note">de ${state.grants.length} cadastrados</div></div>
-    <div class="card tile" role="button" tabindex="0" ${nextTrip ? `data-dash-trip="${esc(nextTrip.id)}"` : `data-dash-nav="trip"`} style="cursor:pointer;"><div class="label">Próxima viagem</div><div class="value" style="font-size:17px; line-height:1.3; margin-top:6px;">${nextTrip ? esc(nextTrip.title) : "—"}</div><div class="note">${nextTrip ? fmtDate(nextTrip.start) + (nextTrip.location ? " · " + esc(nextTrip.location) : "") : "nada agendado"}</div></div>`;
+    <button type="button" class="metric-cell clickable" data-dash-nav="cron">
+      <span class="label">Cronograma · defesa</span>
+      <span class="value">${pctDone}%</span>
+      <span class="note">${doneCells}/${totalCells} células · ${daysLeft.toLocaleString("pt-BR")}d até jun/2030</span>
+      <span class="pbar"><i style="width:${pctDone}%"></i></span>
+    </button>
+    <button type="button" class="metric-cell clickable" data-dash-nav="fund">
+      <span class="label">Financiamentos ativos</span>
+      <span class="value">${activeGrants}</span>
+      <span class="note">de ${state.grants.length} ${state.grants.length === 1 ? "cadastrado" : "cadastrados"}</span>
+    </button>
+    <button type="button" class="metric-cell clickable" ${nextTrip ? `data-dash-trip="${esc(nextTrip.id)}"` : `data-dash-nav="trip"`}>
+      <span class="label">Próxima viagem</span>
+      <span class="value sm">${nextTrip ? esc(nextTrip.title) : "—"}</span>
+      <span class="note">${nextTrip ? fmtDate(nextTrip.start) + (nextTrip.location ? " · " + esc(nextTrip.location) : "") : "nada agendado"}</span>
+    </button>
+    <button type="button" class="metric-cell clickable" data-dash-nav="coll">
+      <span class="label">Coletas no acervo</span>
+      <span class="value">${nColl}</span>
+      <span class="note">${nHemi} Hemiptera · ${state.samples.length} em coleções</span>
+    </button>`;
 
   renderDashFila();
   renderDashDeliverables();
 
   const nowActs = state.activities.filter(a => a.quarters[CURQ]);
+  const milestoneMark = `<span class="milestone-mark" style="color:var(--ochre);margin-right:4px;" title="Marco importante">${icon("spark", { size: 12 })}</span>`;
   $("#dash-now").innerHTML = nowActs.map(a => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="cron">
     <span class="badge ${a.quarters[CURQ] === "done" ? "b-good" : "b-blue"}"><i></i>${a.quarters[CURQ] === "done" ? "Feito" : "Em curso"}</span>
-    <span class="what">${a.milestone ? "★ " : ""}${esc(a.name)}</span></div>`).join("")
-    || `<div class="empty">Nenhuma atividade planejada para ${qLabel(CURQ)}.</div>`;
+    <span class="what">${a.milestone ? milestoneMark : ""}${esc(a.name)}</span></div>`).join("")
+    || `<div class="fila-empty">Nenhuma atividade planejada para ${qLabel(CURQ)}.</div>`;
 
   const upcoming = [...state.trips]
     .filter(t => t.status !== "cancelada" && t.status !== "concluida" && t.start)
@@ -262,39 +295,41 @@ export function renderDash() {
     .slice(0, 5);
   $("#dash-trips").innerHTML = upcoming.map(t => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-trip="${esc(t.id)}">
     <span class="when">${fmtDate(t.start)}</span>
-    <span class="what">${TRIP_TYPES[t.type]?.split(" ")[0] || ""} ${esc(t.title)}</span>
+    ${tripTypeIcon(t.type, { size: 14 })}
+    <span class="what">${esc(t.title)}</span>
     <span class="badge ${TRIP_STATUS[t.status]?.[0] || ""}"><i></i>${TRIP_STATUS[t.status]?.[1] || t.status}</span></div>`).join("")
-    || `<div class="empty">Nenhuma viagem futura.</div>`;
+    || `<div class="fila-empty">Nenhuma viagem futura agendada.</div>`;
 
   $("#dash-manu").innerHTML = state.manuscripts.map(m => `<div class="mini-pbar dash-link" role="button" tabindex="0" data-dash-nav="manu">
     <span class="t" title="${esc(m.title)}">${esc(m.title)}</span>
     <span class="pbar"><i style="width:${m.progress}%"></i></span>
     <span class="pct">${m.progress}%</span></div>`).join("")
-    || `<div class="empty">Nenhum manuscrito cadastrado ainda.</div>`;
+    || `<div class="fila-empty">Nenhum manuscrito cadastrado ainda.</div>`;
 
   $("#dash-fund").innerHTML = state.grants.map(g => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="fund">
     <span class="badge ${GRANT_STATUS[g.status]?.[0] || ""}"><i></i>${GRANT_STATUS[g.status]?.[1] || g.status}</span>
     <span class="what">${esc(g.name)}</span>
     ${g.deadline ? `<span class="when">até ${fmtDate(g.deadline)}</span>` : ""}</div>`).join("")
-    || `<div class="empty">Nenhum financiamento cadastrado ainda.</div>`;
+    || `<div class="fila-empty">Nenhum financiamento cadastrado ainda.</div>`;
 
   const recent = [...state.collections].sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 5);
-  $("#dash-coll").innerHTML = recent.map(c => `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll">
-    <span class="when">${esc(c.date || "—")}</span>
-    <span class="what"><b>${esc(c.code || "?")}</b> · ${esc(c.currentId || c.hostGroup || "sem ID")}</span>
-    <span class="when">${esc(c.locality || "")}</span></div>`).join("")
-    || `<div class="empty">Nenhuma coleta registrada ainda.</div>`;
+  $("#dash-coll").innerHTML = recent.map(c => {
+    const idHtml = c.currentId
+      ? `<em class="sp-name">${esc(c.currentId)}</em>`
+      : `<span style="color:var(--ink-2);">${esc(c.hostGroup || "sem ID")}</span>`;
+    return `<div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll">
+      <span class="when">${esc(c.date || "—")}</span>
+      <span class="what"><span class="code-mono">${esc(c.code || "?")}</span> · ${idHtml}</span>
+      <span class="when">${esc(c.locality || "")}</span></div>`;
+  }).join("")
+    || `<div class="fila-empty">Nenhuma coleta registrada ainda.</div>`;
 
-  const nColl = state.collections.length;
-  const nFoto = state.collections.filter(c => c.photographed === "sim").length;
-  const nVou = state.collections.filter(c => c.voucher).length;
-  const nHemi = state.collections.filter(c => (c.hostGroup || "").startsWith("Hemiptera")).length;
   $("#dash-acervo").innerHTML = `
-    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">Coletas próprias</span><b>${nColl}</b></div>
-    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— em Hemiptera</span><b>${nHemi}</b></div>
-    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— fotografadas</span><b>${nFoto}</b></div>
-    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">— com voucher de herbário</span><b>${nVou}</b></div>
-    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-nav="coll"><span class="what">Amostras em coleções</span><b>${state.samples.length}</b></div>`;
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-coll-sub="mine"><span class="what">Coletas próprias</span><span class="code-mono">${nColl}</span></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-coll-sub="mine"><span class="what">Em Hemiptera</span><span class="code-mono">${nHemi}</span></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-coll-sub="mine"><span class="what">Fotografadas</span><span class="code-mono">${nFoto}</span></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-coll-sub="mine"><span class="what">Com voucher de herbário</span><span class="code-mono">${nVou}</span></div>
+    <div class="dash-item dash-link" role="button" tabindex="0" data-dash-coll-sub="ext"><span class="what">Amostras em coleções</span><span class="code-mono">${state.samples.length}</span></div>`;
   renderDashLab();
 }
 

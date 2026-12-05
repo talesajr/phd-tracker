@@ -5,38 +5,70 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>PhD Tracker</title>
 <link rel="manifest" href="./manifest.webmanifest">
-<meta name="theme-color" content="#fcfcfb" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fcfbf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101412" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="./icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Doutorado">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 
 <header class="app">
   <div class="app-bar">
-    <h1>🍄 Doutorado — <span class="sub">cronograma · coletas · financiamentos · manuscritos · campo</span></h1>
-    <div class="spacer"></div>
-    <button type="button" class="sync-badge" id="sync-badge" style="display:none;" title="Sincronizar agora"></button>
-    <button class="iconbtn" id="btn-export" title="Baixar backup JSON">Exportar</button>
-    <button class="iconbtn" id="btn-import" title="Restaurar backup JSON">Importar</button>
-    <button class="iconbtn" id="btn-theme" title="Alternar tema">◐</button>
-    <button class="iconbtn" id="btn-login" title="Entrar na conta para sincronizar" style="display:none;">Entrar</button>
-    <button class="iconbtn" id="btn-logout" title="Sair da conta" style="display:none;">Sair</button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="ico ico-spore"><path d="M7 20.5c2.2-1 4.2-1.5 5-1.5s2.8.5 5 1.5"/><path d="M12 19v-7.5"/><path d="M12 11.5c-2.3 0-3.6-2-3.6-4.5C8.4 4.4 10 2.5 12 2.5s3.6 1.9 3.6 4.5c0 2.5-1.3 4.5-3.6 4.5Z"/><circle cx="12" cy="6.2" r="0.7" fill="currentColor" stroke="none"/><circle cx="10.8" cy="8.2" r="0.6" fill="currentColor" stroke="none"/><circle cx="13.2" cy="8.2" r="0.6" fill="currentColor" stroke="none"/></svg>
+      </span>
+      <h1>Doutorado</h1>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-view="dash" class="active">Painel</button>
+      <button data-view="cron">Cronograma</button>
+      <button data-view="coll">Coletas</button>
+      <button data-view="fund">Financiamentos</button>
+      <button data-view="manu">Manuscritos</button>
+      <button data-view="trip">Campo &amp; Viagens</button>
+      <button data-view="mapa">Mapa</button>
+    </nav>
+    <div class="app-actions">
+      <button type="button" class="sync-badge" id="sync-badge" style="display:none;" title="Sincronizar agora"></button>
+      <button type="button" class="iconbtn" id="btn-theme" aria-label="Alternar tema" title="Alternar tema">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      </button>
+      <details class="popover-menu" id="header-menu">
+        <summary class="iconbtn" aria-label="Mais opções" title="Backup e conta">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+        </summary>
+        <div class="popover-panel" role="menu">
+          <button type="button" class="menu-item" id="btn-export" role="menuitem" title="Baixar backup JSON">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span>Exportar backup</span>
+          </button>
+          <button type="button" class="menu-item" id="btn-import" role="menuitem" title="Restaurar backup JSON">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+            <span>Importar backup</span>
+          </button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" class="menu-item" id="btn-login" role="menuitem" title="Entrar na conta para sincronizar" style="display:none;">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/></svg>
+            <span>Entrar na conta</span>
+          </button>
+          <button type="button" class="menu-item danger" id="btn-logout" role="menuitem" title="Sair da conta" style="display:none;">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="m2 2 20 20"/><path d="M22.6 16.9A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 7.7 5.7"/><path d="M5.2 7.5A7 7 0 0 0 9 19h8.5"/></svg>
+            <span>Sair da conta</span>
+          </button>
+        </div>
+      </details>
+    </div>
   </div>
-  <nav class="tabs" id="tabs">
-    <button data-view="dash" class="active">Painel</button>
-    <button data-view="cron">Cronograma</button>
-    <button data-view="coll">Coletas</button>
-    <button data-view="fund">Financiamentos</button>
-    <button data-view="manu">Manuscritos</button>
-    <button data-view="trip">Campo &amp; Viagens</button>
-    <button data-view="mapa">Mapa</button>
-  </nav>
 </header>
 
 <main>
@@ -44,36 +76,45 @@
 
   <!-- ============ PAINEL ============ -->
   <section class="view active" id="view-dash">
-    <div class="grid cols-4" id="dash-tiles"></div>
-    <div class="card" id="dash-fila-card" style="margin-top:14px; margin-bottom:14px;"><div class="card-head"><h3>Fila da semana</h3><span class="hint" id="dash-fila-sub"></span></div><div id="dash-fila"></div></div>
-    <div class="card" id="dash-deliverables-card" style="margin-bottom:14px;">
-      <div class="card-head"><h3>Entregáveis do Doutorado</h3><span class="hint">Metas além das publicações (Obj. 1–5)</span></div>
-      <div class="deliv-strip" id="dash-deliverables"></div>
+    <div class="metric-strip" id="dash-tiles"></div>
+    <div class="card dash-fila-card" id="dash-fila-card">
+      <div class="card-head">
+        <h3>Fila da semana</h3>
+        <span class="hint" id="dash-fila-sub"></span>
+      </div>
+      <div id="dash-fila"></div>
     </div>
-    <div class="grid cols-2" style="margin-top:14px; align-items:start;">
+    <div class="section-band" id="dash-deliverables-card">
+      <div class="section-band-head">
+        <h3>Entregáveis do Doutorado</h3>
+        <span class="hint">Metas além das publicações (Obj. 1–5)</span>
+      </div>
+      <div class="metric-strip" id="dash-deliverables"></div>
+    </div>
+    <div class="grid cols-2 dash-overview">
       <div class="card">
         <h3 class="blk">Atividades do trimestre atual</h3>
         <div class="dash-list" id="dash-now"></div>
-      </div>
-      <div class="card">
-        <h3 class="blk">Próximas viagens e campo</h3>
-        <div class="dash-list" id="dash-trips"></div>
+        <div class="card-sub">
+          <h3 class="blk">Próximas viagens e campo</h3>
+          <div class="dash-list" id="dash-trips"></div>
+        </div>
       </div>
       <div class="card">
         <h3 class="blk">Progresso dos manuscritos</h3>
         <div class="dash-list" id="dash-manu"></div>
-      </div>
-      <div class="card">
-        <h3 class="blk">Financiamentos</h3>
-        <div class="dash-list" id="dash-fund"></div>
+        <div class="card-sub">
+          <h3 class="blk">Financiamentos</h3>
+          <div class="dash-list" id="dash-fund"></div>
+        </div>
       </div>
       <div class="card">
         <h3 class="blk">Coletas recentes</h3>
         <div class="dash-list" id="dash-coll"></div>
-      </div>
-      <div class="card">
-        <h3 class="blk">Resumo do acervo</h3>
-        <div class="dash-list" id="dash-acervo"></div>
+        <div class="card-sub">
+          <h3 class="blk">Resumo do acervo</h3>
+          <div class="dash-list" id="dash-acervo"></div>
+        </div>
       </div>
       <div class="card">
         <div class="blk-head">
@@ -96,9 +137,9 @@
     <div class="card">
       <div class="gantt-scroll"><table class="gantt" id="gantt"></table></div>
       <div class="gantt-legend">
-        <span><i style="background:var(--accent-mid)"></i> Planejado</span>
-        <span><i style="background:var(--accent-deep)"></i> Concluído</span>
-        <span><i style="box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);"></i> Trimestre atual</span>
+        <span><i class="lg-plan"></i> Planejado</span>
+        <span><i class="lg-done"></i> Concluído</span>
+        <span><i class="lg-cur"></i> Trimestre atual</span>
       </div>
     </div>
   </section>
@@ -109,12 +150,37 @@
       <h2>Banco de coletas</h2>
       <span class="hint" id="coll-hint">Clique numa linha para ver/editar todos os campos.</span>
       <div class="grow"></div>
-      <button class="btn ghost sm" id="btn-imp-coll">Importar planilha</button>
-      <button class="btn ghost sm" id="btn-mat" title="Gera a seção Material examined das coletas visíveis ou selecionadas">Material examinado</button>
+      <details class="popover-menu" id="coll-tools-menu">
+        <summary class="btn ghost sm menu-trigger">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/></svg>
+          <span>Ferramentas</span>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico ico-caret"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="popover-panel" role="menu">
+          <button type="button" class="menu-item" id="btn-imp-coll" role="menuitem">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+            <span>Importar planilha</span>
+          </button>
+          <button type="button" class="menu-item" id="btn-mat" role="menuitem" title="Gera a seção Material examined das coletas visíveis ou selecionadas">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
+            <span>Material examinado</span>
+          </button>
+          <button type="button" class="menu-item" id="btn-csv-coll" role="menuitem" title="Exportar CSV das coletas visíveis ou selecionadas">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span>Exportar CSV</span>
+          </button>
+          <button type="button" class="menu-item" id="btn-dwc" role="menuitem" title="CSV no padrão Darwin Core (GBIF, speciesLink) das coletas visíveis ou selecionadas">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>
+            <span>Darwin Core</span>
+          </button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" class="menu-item" id="btn-primers" role="menuitem" title="Cola de primers do projeto (SSU, LSU, TEF1-α, RPB1, RPB2)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+            <span>Primers (5 loci)</span>
+          </button>
+        </div>
+      </details>
       <button class="btn ghost sm" id="btn-etq" title="Etiquetas de herbário (12 × 7 cm) em PDF A4 das coletas visíveis ou selecionadas">Etiquetas</button>
-      <button class="btn ghost sm" id="btn-csv-coll" title="Exportar CSV das coletas visíveis ou selecionadas">Exportar CSV</button>
-      <button class="btn ghost sm" id="btn-dwc" title="CSV no padrão Darwin Core (GBIF, speciesLink) das coletas visíveis ou selecionadas">Darwin Core</button>
-      <button class="btn ghost sm" id="btn-primers" title="Cola de primers do projeto (SSU, LSU, TEF1-α, RPB1, RPB2)">Primers</button>
       <button class="btn primary sm" id="btn-add-coll">+ Nova coleta</button>
       <button class="btn primary sm" id="btn-add-cult" hidden>+ Nova cultura</button>
     </div>
@@ -125,8 +191,14 @@
         <button data-sub="ext">Amostras em coleções</button>
       </div>
       <div class="seg" id="coll-view">
-        <button data-view="lista" class="active" title="Uma linha por registro, só leitura">☰ Lista</button>
-        <button data-view="planilha" title="Editar direto nas células, como numa planilha">▦ Planilha</button>
+        <button data-view="lista" class="active" title="Uma linha por registro, só leitura">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+          <span>Lista</span>
+        </button>
+        <button data-view="planilha" title="Editar direto nas células, como numa planilha">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+          <span>Planilha</span>
+        </button>
       </div>
       <input type="search" id="coll-search" placeholder="Buscar por código, ID, hospedeiro, localidade…">
       <button type="button" class="btn ghost sm toggle-pill" id="btn-coll-hemi" aria-pressed="false" title="Mostrar apenas registros em Hemiptera">Só Hemiptera</button>
@@ -175,7 +247,10 @@
       <h2>Manuscritos e taxonomia</h2>
       <span class="hint" id="manu-hint">Arraste a barra para atualizar o progresso; o estágio salva automaticamente.</span>
       <div class="grow"></div>
-      <button class="btn ghost sm" id="btn-imagej" title="Converter Results.csv do ImageJ2 em medidas formatadas para artigos">📐 ImageJ2</button>
+      <button class="btn ghost sm" id="btn-imagej" title="Converter Results.csv do ImageJ2 em medidas formatadas para artigos">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg>
+        <span>ImageJ2</span>
+      </button>
       <button class="btn ghost sm" id="btn-load-ms" title="Carregar estrutura dos 3 manuscritos do projeto">Carregar MS 1–3</button>
       <button class="btn primary sm" id="btn-add-taxon" hidden>+ Espécie candidata</button>
       <button class="btn primary sm" id="btn-add-manu">+ Manuscrito</button>
@@ -201,7 +276,10 @@
       <h2>Mapa de coletas</h2>
       <span class="hint" id="mapa-status"></span>
       <div class="grow"></div>
-      <button class="btn ghost sm" id="btn-minha-posicao">📍 Minha posição</button>
+      <button class="btn ghost sm" id="btn-minha-posicao">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ico"><circle cx="12" cy="12" r="7"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>
+        <span>Minha posição</span>
+      </button>
       <button class="btn primary sm" id="btn-nova-site">+ Localidade</button>
     </div>
     <div class="mapa-controles">
@@ -214,16 +292,16 @@
     <div class="card mapa-card">
       <div id="mapa-area"></div>
       <div class="mapa-legenda">
-        <span><i style="background:#0ca30c"></i>com coleta</span>
-        <span><i style="background:#3987e5"></i>planejada</span>
-        <span><i style="background:#7c3aed"></i>candidato (lacuna)</span>
+        <span><i style="background:#1f5c44"></i>com coleta</span>
+        <span><i style="background:#2b7a78"></i>planejada</span>
+        <span><i style="background:#a86820"></i>candidato (lacuna)</span>
         <span><i style="background:#898781"></i>localidade sem plano</span>
-        <span><i style="background:#e87ba4; border-radius:50%"></i>espécime (coordenada própria)</span>
-        <span><i style="background:transparent; border:2px solid #fab219"></i>bioma Amazônia (IBGE + ecorregiões)</span>
-        <span><i style="background:#eb6834; border-radius:50%"></i>lacuna prioritária</span>
+        <span><i style="background:#c25c35; border-radius:50%"></i>espécime (coordenada própria)</span>
+        <span><i style="background:transparent; border:2px solid #d69b52"></i>bioma Amazônia (IBGE + ecorregiões)</span>
+        <span><i style="background:#c25c35; border-radius:50%; box-shadow:inset 0 0 0 2px var(--surface-1)"></i>lacuna prioritária</span>
       </div>
     </div>
-    <div class="mapa-resumo" id="mapa-resumo"></div>
+    <div class="metric-strip mapa-resumo" id="mapa-resumo"></div>
     <h3 class="blk" id="lacunas-titulo">Onde ir para preencher lacunas</h3>
     <div class="card lacunas" id="lacunas-lista"></div>
     <h3 class="blk">Localidades de campo</h3>
@@ -236,12 +314,12 @@
       <h2>Campo e viagens</h2>
       <span class="hint">Planeje expedições, dossiês de sítios, licenças e janelas de campo.</span>
       <div class="grow"></div>
-      <button class="btn ghost sm" id="btn-load-starters" title="Carregar modelos opt-in de sítios amazônicos, herbários e licenças da proposta">Carregar modelos do projeto</button>
+      <button class="btn ghost sm" id="btn-load-starters" title="Carregar modelos opt-in de sítios amazônicos, herbários e licenças da proposta">Modelos</button>
       <button class="btn ghost sm" id="btn-trip-new-site">+ Novo sítio</button>
       <button class="btn ghost sm" id="btn-trip-new-permit">+ Nova licença</button>
       <button class="btn primary sm" id="btn-add-trip">+ Expedição</button>
     </div>
-    <div class="grid cols-4 trip-kpis" id="trip-kpis"></div>
+    <div class="metric-strip trip-kpis" id="trip-kpis"></div>
     <div class="imp-note campo-cob" id="campo-cobertura" hidden></div>
     <div class="trip-bar">
       <div class="seg" id="trip-seg" role="tablist" aria-label="Subseções de Campo e Viagens">
@@ -272,7 +350,12 @@
 
 <div id="login-screen" style="display:none;">
   <form class="card login-card" id="login-form">
-    <h2>🍄 Doutorado</h2>
+    <div class="login-brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="ico ico-spore"><path d="M7 20.5c2.2-1 4.2-1.5 5-1.5s2.8.5 5 1.5"/><path d="M12 19v-7.5"/><path d="M12 11.5c-2.3 0-3.6-2-3.6-4.5C8.4 4.4 10 2.5 12 2.5s3.6 1.9 3.6 4.5c0 2.5-1.3 4.5-3.6 4.5Z"/><circle cx="12" cy="6.2" r="0.7" fill="currentColor" stroke="none"/><circle cx="10.8" cy="8.2" r="0.6" fill="currentColor" stroke="none"/><circle cx="13.2" cy="8.2" r="0.6" fill="currentColor" stroke="none"/></svg>
+      </span>
+      <h2>Doutorado</h2>
+    </div>
     <p>Entre para acessar e sincronizar seus dados.</p>
     <div class="field"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
     <div class="field"><label>Senha</label><input name="password" type="password" autocomplete="current-password" required></div>
