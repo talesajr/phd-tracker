@@ -8,12 +8,14 @@ import {
   coordPar,
   dataEtiqueta,
   dataPeriodico,
+  ehHemiptera,
   esc,
   grauMinSeg,
   grupoCurto,
   hojeLocal,
   italico,
   NOME_SEM_AUTOR,
+  normBusca,
   normTxt,
   notasDaEtiqueta,
   numeroColeta,
@@ -535,10 +537,142 @@ export function carregarJsPDF() {
   return jspdfPronto;
 }
 
-let etqRegs = [];
+let etqPool = [];
+let etqSel = new Set();
+let etqBusca = "";
+let etqAncora = null;
+let etqVisiveis = [];
 let etqURL = null;
 let exportCallbacks = {};
 let exportModalsInited = false;
+
+function parseCodeParts(code) {
+  const raw = String(code || "").trim();
+  if (!raw) return null;
+  const m = raw.match(/^([A-Za-z]*)\s*-?\s*0*(\d+)([A-Za-z]*)$/);
+  if (!m) return null;
+  return {
+    prefix: m[1].toUpperCase(),
+    num: Number(m[2]),
+    suffix: m[3].toUpperCase(),
+  };
+}
+
+export function filtrarEtqPool(pool, query) {
+  const raw = String(query || "").trim();
+  if (!raw) return pool;
+  const tokens = raw.split(/[,;]+/).map(t => t.trim()).filter(Boolean);
+  if (!tokens.length) return pool;
+  const multi = tokens.length > 1;
+  const isIsoDateFrag = s => /^(?:19|20)\d{2}-\d{1,2}(?:-\d{1,2})?$/.test(s);
+
+  const matchers = tokens.map(tok => {
+    if (!isIsoDateFrag(tok)) {
+      const rm = tok.match(/^([A-Za-z]+)?\s*-?\s*0*(\d+)\s*(?:–|—|\.\.|-)\s*([A-Za-z]+)?\s*-?\s*0*(\d+)$/);
+      if (rm) {
+        const p1 = (rm[1] || "").toUpperCase();
+        const p2 = (rm[3] || "").toUpperCase();
+        const n1 = Number(rm[2]), n2 = Number(rm[4]);
+        if (p1 || p2 || n1 <= n2) {
+          const lo = Math.min(n1, n2), hi = Math.max(n1, n2);
+          const pref = p1 || p2;
+          return r => {
+            const cp = parseCodeParts(r.code);
+            if (!cp || cp.num < lo || cp.num > hi) return false;
+            if (p1 && p2 && p1 !== p2) return cp.prefix === p1 || cp.prefix === p2;
+            return !pref || cp.prefix === pref;
+          };
+        }
+      }
+    }
+    if (multi) {
+      if (/^\d+$/.test(tok)) {
+        const target = Number(tok);
+        return r => {
+          const cp = parseCodeParts(r.code);
+          return !!cp && cp.num === target;
+        };
+      }
+      const exact = parseCodeParts(tok);
+      if (exact && exact.prefix) {
+        return r => {
+          const cp = parseCodeParts(r.code);
+          return !!cp && cp.prefix === exact.prefix && cp.num === exact.num && (!exact.suffix || cp.suffix === exact.suffix);
+        };
+      }
+    }
+    const nq = normBusca(tok);
+    const compactQ = nq.replace(/[\s-]+/g, "");
+    const exactSingle = parseCodeParts(tok);
+    return r => {
+      const hay = normBusca([
+        r.code, r.currentId, r.locality, r.site, r.municipality, r.host, r.hostGroup, r.date,
+      ].filter(Boolean).join(" "));
+      if (hay.includes(nq)) return true;
+      if (compactQ) {
+        const compactCode = normBusca(r.code || "").replace(/[\s-]+/g, "");
+        if (compactCode.includes(compactQ)) return true;
+      }
+      if (exactSingle) {
+        const cp = parseCodeParts(r.code);
+        if (cp && (!exactSingle.prefix || cp.prefix === exactSingle.prefix)
+          && cp.num === exactSingle.num
+          && (!exactSingle.suffix || cp.suffix === exactSingle.suffix)) return true;
+      }
+      return false;
+    };
+  });
+
+  return pool.filter(r => matchers.some(fn => fn(r)));
+}
+
+const etqSelecionados = () => etqPool.filter(r => etqSel.has(r.id));
+
+function atualizarEtqPickerResumo() {
+  const sum = $("#etq-picker-sum");
+  if (!sum) return;
+  const nSel = etqSelecionados().length;
+  const total = etqPool.length;
+  const filtroInfo = etqBusca.trim() ? ` · mostrando ${etqVisiveis.length}` : "";
+  sum.textContent = `Selecionar coletas para imprimir (${nSel} de ${total} ${nSel === 1 ? "selecionada" : "selecionadas"}${filtroInfo})`;
+}
+
+function renderEtqPicker() {
+  etqVisiveis = filtrarEtqPool(etqPool, etqBusca);
+  atualizarEtqPickerResumo();
+  const lista = $("#etq-lista");
+  if (!lista) return;
+  if (!etqVisiveis.length) {
+    lista.innerHTML = `<div class="etq-lista-empty">Nenhuma coleta corresponde à busca “${esc(etqBusca.trim())}”.</div>`;
+    return;
+  }
+  lista.innerHTML = etqVisiveis.map((r, i) => {
+    const checked = etqSel.has(r.id);
+    const loc = String(r.locality || "").trim();
+    const dt = String(r.date || "").trim();
+    return `<label class="etq-item${checked ? " sel" : ""}" data-id="${esc(r.id)}">`
+      + `<input type="checkbox" class="etq-cb" data-i="${i}" data-id="${esc(r.id)}" ${checked ? "checked" : ""}>`
+      + `<span class="etq-item-code">${esc(r.code || "(sem código)")}</span>`
+      + `<span class="etq-item-main">`
+      + `<i>${esc(r.currentId || "sem identificação")}</i>`
+      + (loc ? ` <span class="etq-item-loc">· ${esc(loc)}</span>` : "")
+      + `</span>`
+      + (dt ? `<span class="etq-item-date">${esc(dt)}</span>` : "")
+      + `</label>`;
+  }).join("");
+}
+
+function syncEtqPickerChecks() {
+  atualizarEtqPickerResumo();
+  const lista = $("#etq-lista");
+  if (!lista) return;
+  lista.querySelectorAll(".etq-item").forEach(row => {
+    const on = etqSel.has(row.dataset.id);
+    row.classList.toggle("sel", on);
+    const cb = row.querySelector("input.etq-cb");
+    if (cb) cb.checked = on;
+  });
+}
 
 function lerCfgEtq() {
   const f = $("#etq-form"), c = { ...ETQ_PADRAO };
@@ -549,10 +683,34 @@ function lerCfgEtq() {
 
 function atualizarEtiquetas() {
   const cfg = lerCfgEtq();
-  if (etqURL) URL.revokeObjectURL(etqURL);
-  const doc = gerarPDFEtiquetas(etqRegs.slice(0, porFolha(cfg)), cfg);
+  const regs = etqSelecionados();
+  const nSel = regs.length;
+  $("#etq-titulo").textContent = `Etiquetas de herbário — ${nSel} ${nSel === 1 ? "selecionada" : "selecionadas"}`;
+  atualizarEtqPickerResumo();
+  if (etqURL) {
+    URL.revokeObjectURL(etqURL);
+    etqURL = null;
+  }
+  const avisosEl = $("#etq-avisos");
+  const gbifBtn = $("#etq-gbif");
+  const gbifWrap = $("#etq-gbif-wrap");
+  const baixarBtn = $("#etq-baixar");
+  const previaEl = $("#etq-previa");
+
+  if (!nSel) {
+    $("#etq-resumo").textContent = "Nenhuma coleta selecionada — marque ao menos uma acima para gerar o PDF.";
+    if (avisosEl) { avisosEl.innerHTML = ""; avisosEl.hidden = true; }
+    if (gbifBtn) gbifBtn.hidden = true;
+    if (gbifWrap) gbifWrap.hidden = true;
+    if (baixarBtn) baixarBtn.disabled = true;
+    if (previaEl) previaEl.src = "about:blank";
+    return;
+  }
+
+  if (baixarBtn) baixarBtn.disabled = false;
+  const doc = gerarPDFEtiquetas(regs.slice(0, porFolha(cfg)), cfg);
   let nEstouro = 0;
-  const comAviso = etqRegs.map(c => {
+  const comAviso = regs.map(c => {
     const etq = montarEtiqueta(c, cfg);
     if (etiquetaEstoura(doc, etq)) {
       etq.avisos.push("texto excede o espaço no limite de 6,5 pt (parte pode ser cortada)");
@@ -560,48 +718,61 @@ function atualizarEtiquetas() {
     }
     return { c, a: etq.avisos };
   }).filter(x => x.a.length);
-  const n = porFolha(cfg), paginas = Math.ceil(etqRegs.length / n);
-  $("#etq-resumo").innerHTML = `${etqRegs.length} ${etqRegs.length === 1 ? "etiqueta" : "etiquetas"} em ${paginas} ${paginas === 1 ? "folha" : "folhas"} A4 (${n} por folha)`
+  const n = porFolha(cfg), paginas = Math.ceil(nSel / n);
+  $("#etq-resumo").innerHTML = `${nSel} ${nSel === 1 ? "etiqueta" : "etiquetas"} em ${paginas} ${paginas === 1 ? "folha" : "folhas"} A4 (${n} por folha)`
     + (nEstouro ? ` · <b>⚠ ${nEstouro}</b> com texto excedendo 6,5 pt` : "")
     + (comAviso.length ? ` · <b>${comAviso.length}</b> com avisos — dá para imprimir assim, ou ajustar antes:` : " · nenhuma com avisos.");
-  $("#etq-avisos").innerHTML = comAviso.slice(0, 60).map(({ c, a }) =>
-    `<li><button type="button" class="link-btn" data-etq-abrir="${c.id}">${esc(c.code || "(sem código)")}</button> — ${esc(a.join(", "))}</li>`).join("")
-    + (comAviso.length > 60 ? `<li>… e mais ${comAviso.length - 60}</li>` : "");
-  $("#etq-avisos").hidden = !comAviso.length;
-  const sug = etqRegs.filter(c => c.currentId && (!c.family || (!c.author && !NOME_SEM_AUTOR.test(c.currentId)))).length;
-  $("#etq-gbif").hidden = !sug;
-  $("#etq-gbif").textContent = `Completar família e autor pelo GBIF (${sug})`;
+  if (avisosEl) {
+    avisosEl.innerHTML = comAviso.slice(0, 60).map(({ c, a }) =>
+      `<li><button type="button" class="link-btn" data-etq-abrir="${esc(c.id)}">${esc(c.code || "(sem código)")}</button> — ${esc(a.join(", "))}</li>`).join("")
+      + (comAviso.length > 60 ? `<li>… e mais ${comAviso.length - 60}</li>` : "");
+    avisosEl.hidden = !comAviso.length;
+  }
+  const sug = regs.filter(c => c.currentId && (!c.family || (!c.author && !NOME_SEM_AUTOR.test(c.currentId)))).length;
+  if (gbifBtn) {
+    gbifBtn.hidden = !sug;
+    gbifBtn.textContent = `Completar família e autor pelo GBIF (${sug})`;
+  }
+  if (gbifWrap) gbifWrap.hidden = !sug;
   etqURL = URL.createObjectURL(doc.output("blob"));
-  $("#etq-previa").src = etqURL + "#toolbar=0&navpanes=0&view=FitH";
+  if (previaEl) previaEl.src = etqURL + "#toolbar=0&navpanes=0&view=FitH";
 }
 
 export async function abrirEtiquetas({ regs, mine, rotulo = "" }) {
   if (!mine) { toast("Etiquetas são para as suas coletas — abra “Minhas coletas”."); return; }
   const ordenados = regs.slice().sort((a, b) => String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", { numeric: true }));
   if (!ordenados.length) { toast("Nenhuma coleta visível — ajuste a busca, os filtros ou a seleção."); return; }
-  const btn = $("#btn-etq"), rot = btn.textContent;
-  if (!window.jspdf) { btn.disabled = true; btn.textContent = "Carregando…"; }
+  const btn = $("#btn-etq"), rot = btn ? btn.textContent : "";
+  if (btn && !window.jspdf) { btn.disabled = true; btn.textContent = "Carregando…"; }
   try { await carregarJsPDF(); } catch (e) { toast(e.message); return; }
-  finally { btn.disabled = false; btn.textContent = rot; }
-  etqRegs = ordenados;
+  finally { if (btn) { btn.disabled = false; btn.textContent = rot; } }
+  etqPool = ordenados;
+  etqSel = new Set(ordenados.map(r => r.id));
+  etqBusca = "";
+  etqAncora = null;
+  const buscaEl = $("#etq-busca");
+  if (buscaEl) buscaEl.value = "";
+  const pickerEl = $("#etq-picker");
+  if (pickerEl) pickerEl.open = ordenados.length > 6 && !/selecionad/i.test(rotulo);
   const cfg = etqConfig();
   const f = $("#etq-form");
   Object.keys(ETQ_PADRAO).forEach(k => { if (f.elements[k]) f.elements[k].value = cfg[k]; });
-  $("#etq-titulo").textContent = `Etiquetas de herbário — ${ordenados.length} ${ordenados.length === 1 ? "coleta" : "coletas"}${rotulo}`;
   f.oninput = () => { clearTimeout(f._t); f._t = setTimeout(atualizarEtiquetas, 350); };
+  renderEtqPicker();
   atualizarEtiquetas();
   $("#etq-modal").showModal();
 }
 
 export async function baixarEtiquetas() {
-  if (!etqRegs.length) return;
+  const regs = etqSelecionados();
+  if (!regs.length) return;
   await carregarJsPDF();
   const cfg = lerCfgEtq();
-  const doc = gerarPDFEtiquetas(etqRegs, cfg);
-  const cods = etqRegs.map(c => String(c.code || "").trim().replace(/[^A-Za-z0-9_-]+/g, "")).filter(Boolean);
+  const doc = gerarPDFEtiquetas(regs, cfg);
+  const cods = regs.map(c => String(c.code || "").trim().replace(/[^A-Za-z0-9_-]+/g, "")).filter(Boolean);
   const faixa = cods.length ? (cods.length === 1 ? cods[0] : `${cods[0]}-${cods[cods.length - 1]}`) : "";
   doc.save(`etiquetas${faixa ? "-" + faixa : ""}-${hojeLocal()}.pdf`);
-  toast(`PDF com ${etqRegs.length} ${etqRegs.length === 1 ? "etiqueta" : "etiquetas"} gerado. Imprima em 100% (“tamanho real”), sem ajustar à página.`);
+  toast(`PDF com ${regs.length} ${regs.length === 1 ? "etiqueta" : "etiquetas"} gerado. Imprima em 100% (“tamanho real”), sem ajustar à página.`);
 }
 
 /* ================= Darwin Core =================
@@ -719,15 +890,71 @@ export function initExportModals(callbacks = {}) {
   $("#mat-copiar-txt")?.addEventListener("click", () => copiarMaterial(false));
   $("#mat-fechar")?.addEventListener("click", () => $("#mat-modal").close());
 
+  $("#etq-busca")?.addEventListener("input", e => {
+    etqBusca = e.target.value;
+    etqAncora = null;
+    renderEtqPicker();
+  });
+  $("#etq-picker")?.addEventListener("click", e => {
+    const acao = e.target.closest("[data-etq-sel]")?.dataset.etqSel;
+    if (!acao) return;
+    etqAncora = null;
+    if (acao === "todas") {
+      const alvos = etqBusca.trim() ? etqVisiveis : etqPool;
+      etqSel = new Set(alvos.map(r => r.id));
+    } else if (acao === "nenhuma") {
+      etqSel.clear();
+    } else if (acao === "hemi") {
+      etqSel = new Set(etqPool.filter(ehHemiptera).map(r => r.id));
+    } else if (acao === "ult6") {
+      etqSel = new Set(etqPool.slice(-6).map(r => r.id));
+    } else if (acao === "ult12") {
+      etqSel = new Set(etqPool.slice(-12).map(r => r.id));
+    }
+    syncEtqPickerChecks();
+    atualizarEtiquetas();
+  });
+  let etqShiftDown = false;
+  $("#etq-lista")?.addEventListener("mousedown", e => {
+    etqShiftDown = !!e.shiftKey;
+    if (e.shiftKey && e.target.closest(".etq-item")) e.preventDefault();
+  });
+  $("#etq-lista")?.addEventListener("click", e => {
+    if (!e.target.matches("input.etq-cb")) return;
+    const shift = Boolean(e.shiftKey || etqShiftDown);
+    etqShiftDown = false;
+    const i = Number(e.target.dataset.i);
+    const marcar = e.target.checked;
+    if (!Number.isInteger(i) || !etqVisiveis[i]) return;
+    if (shift && etqAncora !== null && etqVisiveis[etqAncora]) {
+      const [a, b] = [Math.min(etqAncora, i), Math.max(etqAncora, i)];
+      for (let k = a; k <= b; k++) {
+        if (marcar) etqSel.add(etqVisiveis[k].id);
+        else etqSel.delete(etqVisiveis[k].id);
+      }
+    } else if (marcar) {
+      etqSel.add(etqVisiveis[i].id);
+    } else {
+      etqSel.delete(etqVisiveis[i].id);
+    }
+    etqAncora = i;
+    syncEtqPickerChecks();
+    atualizarEtiquetas();
+  });
+
   $("#etq-baixar")?.addEventListener("click", baixarEtiquetas);
   $("#etq-gbif")?.addEventListener("click", () => {
+    const alvos = etqSelecionados();
+    if (!alvos.length) return;
     completarFungoPeloGBIF({
-      regs: etqRegs,
+      regs: alvos,
       dlg: $("#etq-modal"),
       btn: $("#etq-gbif"),
       pushUndo: exportCallbacks.pushUndo,
       onUpdated: refreshed => {
-        etqRegs = refreshed;
+        const byId = new Map(refreshed.map(r => [r.id, r]));
+        etqPool = etqPool.map(r => byId.get(r.id) || r);
+        renderEtqPicker();
         atualizarEtiquetas();
       },
     });

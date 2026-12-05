@@ -561,14 +561,16 @@ function sortColl(rows, cols, sort) {
   });
 }
 
-function collHeader(cols, sort) {
-  return "<tr>" + cols.map(c => {
-    const atual = c.key === sort.key;
-    const seta = atual ? (sort.dir === "asc" ? "▲" : "▼") : "▾";
-    return `<th class="sortable ${atual ? "sorted" : ""} ${c.cls === "num" ? "num" : ""}" data-sort="${c.key}"
-      aria-sort="${atual ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}"
-      title="Ordenar por ${esc(c.label)}">${esc(c.label)}<span class="arrow">${seta}</span></th>`;
-  }).join("") + "</tr>";
+function collHeader(cols, sort, { todos = false, totalRows = 0 } = {}) {
+  return `<tr><th class="col-sel" title="Selecionar todas as linhas visíveis (${totalRows})">`
+    + `<input type="checkbox" class="lsel-todas" ${todos ? "checked" : ""} aria-label="Selecionar todas as linhas visíveis"></th>`
+    + cols.map(c => {
+      const atual = c.key === sort.key;
+      const seta = atual ? (sort.dir === "asc" ? "▲" : "▼") : "▾";
+      return `<th class="sortable ${atual ? "sorted" : ""} ${c.cls === "num" ? "num" : ""}" data-sort="${c.key}"
+        aria-sort="${atual ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}"
+        title="Ordenar por ${esc(c.label)}">${esc(c.label)}<span class="arrow">${seta}</span></th>`;
+    }).join("") + "</tr>";
 }
 
 /* ================= qualidade dos dados ================= */
@@ -809,7 +811,7 @@ function collFiltradas({ incluirNovos = false } = {}) {
 
 function matAlvos() {
   if (collSub === "cult") return [];
-  if (collView === "planilha" && gridSel.size) {
+  if (gridSel.size) {
     const sel = gridSelecionados();
     if (sel.length) return sel;
   }
@@ -818,7 +820,7 @@ function matAlvos() {
 
 function matAlvosRotulo(fem = false, n = 2) {
   const pl = n !== 1;
-  if (collView === "planilha" && gridSelecionados().length) return fem ? (pl ? " selecionadas" : " selecionada") : (pl ? " selecionados" : " selecionado");
+  if (gridSel.size && gridSelecionados().length) return fem ? (pl ? " selecionadas" : " selecionada") : (pl ? " selecionados" : " selecionado");
   if (collQuery.trim() || filtroQualidade() || collSoHemiptera) return fem ? (pl ? " filtradas" : " filtrada") : (pl ? " filtrados" : " filtrado");
   return "";
 }
@@ -961,6 +963,7 @@ export function renderColl() {
 
   if (isCult) {
     setHidden("#coll-filtro", true);
+    setHidden("#coll-selbar", true);
     const cultEl = $("#coll-cultures");
     if (cultEl) renderCultures(cultEl);
     return;
@@ -971,7 +974,7 @@ export function renderColl() {
   if (btnAdd) btnAdd.textContent = mine ? "+ Nova coleta" : "+ Nova amostra";
   const btnHemi = $("#btn-coll-hemi");
   if (btnHemi) btnHemi.setAttribute("aria-pressed", String(collSoHemiptera));
-  const t = $("#coll-table"), empty = $("#coll-empty");
+  const t = $("#coll-table"), empty = $("#coll-empty"), selBar = $("#coll-selbar");
   const CAP = 400; // desenha no máximo 400 linhas por vez: mantém a tela leve com milhares de registros
   const cols = COLL_COLS[collSub], sort = collSort[collSub];
   const base = mine ? state.collections : state.samples;
@@ -987,6 +990,7 @@ export function renderColl() {
   document.querySelectorAll("#coll-view button").forEach(x => x.classList.toggle("active", x.dataset.view === collView));
 
   if (collView === "planilha") {
+    if (selBar) selBar.hidden = true;
     t.closest(".tblwrap").style.display = "none";
     $("#coll-grid").style.display = "";
     renderGrid(rows, gridColsVisiveis(), sort, CAP); // sempre desenha: a linha em branco serve para cadastrar
@@ -998,9 +1002,42 @@ export function renderColl() {
   t.closest(".tblwrap").style.display = "";
   $("#coll-grid").style.display = "none";
 
-  t.innerHTML = rows.length ? collHeader(cols, sort) +
-    rows.slice(0, CAP).map(r => `<tr class="rowlink" data-kind="${collSub}" data-id="${r.id}">`
-      + cols.map(c => `<td class="${c.cls || ""}">${c.cell(r)}</td>`).join("") + `</tr>`).join("") : "";
+  gridFiltered = rows;
+  gridRows = rows.slice(0, CAP);
+  const vivos = new Set(state[gridLista()].map(r => r.id));
+  gridSel.forEach(id => { if (!vivos.has(id)) gridSel.delete(id); });
+  const nSel = gridSelecionados().length;
+  const nSelTotal = gridSel.size;
+  const todos = rows.length > 0 && nSel === rows.length;
+
+  if (selBar) {
+    selBar.hidden = !nSelTotal;
+    if (nSelTotal) {
+      selBar.innerHTML = nSel
+        ? `<span class="selbar-count"><b>${nSel}</b> ${nSel === 1 ? "selecionada" : "selecionadas"}${nSelTotal > nSel ? ` <span class="coords">(${nSelTotal} no total)</span>` : ""}</span>`
+          + `<div class="selbar-actions">`
+          + (mine ? `<button type="button" class="btn primary sm" data-lsel-acao="etq">Etiquetas</button>` : "")
+          + `<button type="button" class="btn ghost sm" data-lsel-acao="mat">Material examinado</button>`
+          + `<button type="button" class="btn ghost sm" data-lsel-acao="csv">CSV</button>`
+          + `<button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button>`
+          + `</div>`
+        : `<span class="selbar-count"><b>${nSelTotal}</b> ${nSelTotal === 1 ? "selecionada" : "selecionadas"} fora do filtro atual</span>`
+          + `<div class="selbar-actions"><button type="button" class="btn ghost sm" data-lsel-acao="limpar">Limpar seleção</button></div>`;
+    } else {
+      selBar.innerHTML = "";
+    }
+  }
+
+  t.innerHTML = rows.length
+    ? `<thead>${collHeader(cols, sort, { todos, totalRows: rows.length })}</thead><tbody>`
+      + gridRows.map((r, i) => `<tr class="rowlink${gridSel.has(r.id) ? " sel" : ""}" data-kind="${collSub}" data-id="${r.id}">`
+        + `<td class="col-sel"><input type="checkbox" class="lsel" data-i="${i}" ${gridSel.has(r.id) ? "checked" : ""} aria-label="Selecionar ${esc(r.code || r.collection || `linha ${i + 1}`)}"></td>`
+        + cols.map(c => `<td class="${c.cls || ""}">${c.cell(r)}</td>`).join("") + `</tr>`).join("")
+      + `</tbody>`
+    : "";
+  const cbTodas = t.querySelector(".lsel-todas");
+  if (cbTodas) cbTodas.indeterminate = nSel > 0 && !todos;
+
   empty.style.display = rows.length ? "none" : "";
   const filtrado = !!(q || fq || collSoHemiptera);
   empty.textContent = filtrado
@@ -1319,6 +1356,7 @@ export function initColl() {
 
   $("#coll-search")?.addEventListener("input", e => {
     collQuery = e.target.value;
+    gridAncora = null;
     renderColl();
   });
 
@@ -1333,6 +1371,7 @@ export function initColl() {
     const b = e.target.closest("button");
     if (!b) return;
     collView = b.dataset.view;
+    gridAncora = null;
     lsSet(PREF_COLL_VIEW, collView);
     renderColl();
   });
@@ -1341,12 +1380,75 @@ export function initColl() {
     if (e.target.closest("[data-limpar-filtro]")) clearCollFilter();
   });
 
+  $("#coll-selbar")?.addEventListener("click", e => {
+    const acao = e.target.closest("[data-lsel-acao]")?.dataset.lselAcao;
+    if (!acao || collSub === "cult") return;
+    if (acao === "limpar") {
+      gridSel.clear();
+      gridAncora = null;
+      renderColl();
+      return;
+    }
+    const regs = matAlvos();
+    if (acao === "etq") abrirEtiquetas({ regs, mine: collSub === "mine", rotulo: matAlvosRotulo(true, regs.length) });
+    else if (acao === "mat") abrirMaterial({ regs, mine: collSub === "mine", rotulo: matAlvosRotulo(false, regs.length) });
+    else if (acao === "csv") exportarCSV({ regs, mine: collSub === "mine" });
+  });
+
+  const toggleListaSelectAll = checked => {
+    if (checked) gridFiltered.forEach(r => gridSel.add(r.id));
+    else gridFiltered.forEach(r => gridSel.delete(r.id));
+    gridAncora = null;
+    renderColl();
+  };
+
+  const toggleListaRow = (i, marcar, shiftKey) => {
+    if (!Number.isInteger(i) || !gridRows[i]) return;
+    if (shiftKey && gridAncora !== null && gridRows[gridAncora]) {
+      const [a, b] = [Math.min(gridAncora, i), Math.max(gridAncora, i)];
+      for (let k = a; k <= b; k++) {
+        if (marcar) gridSel.add(gridRows[k].id);
+        else gridSel.delete(gridRows[k].id);
+      }
+    } else if (marcar) {
+      gridSel.add(gridRows[i].id);
+    } else {
+      gridSel.delete(gridRows[i].id);
+    }
+    gridAncora = i;
+    renderColl();
+  };
+
+  $("#coll-table")?.addEventListener("mousedown", e => {
+    if (e.shiftKey && e.target.closest(".col-sel, input.lsel")) e.preventDefault();
+  });
+
   $("#coll-table")?.addEventListener("click", e => {
+    if (e.target.matches("input.lsel-todas")) {
+      e.stopPropagation();
+      toggleListaSelectAll(e.target.checked);
+      return;
+    }
+    if (e.target.matches("input.lsel")) {
+      e.stopPropagation();
+      toggleListaRow(+e.target.dataset.i, e.target.checked, e.shiftKey);
+      return;
+    }
+    const selCell = e.target.closest(".col-sel");
+    if (selCell) {
+      e.stopPropagation();
+      const cbAll = selCell.querySelector("input.lsel-todas");
+      if (cbAll) { toggleListaSelectAll(!cbAll.checked); return; }
+      const cbRow = selCell.querySelector("input.lsel");
+      if (cbRow) toggleListaRow(+cbRow.dataset.i, !cbRow.checked, e.shiftKey);
+      return;
+    }
     const th = e.target.closest("th[data-sort]");
     if (th) {
       const sort = collSort[collSub], key = th.dataset.sort;
       if (sort.key === key) sort.dir = sort.dir === "asc" ? "desc" : "asc";
       else { sort.key = key; sort.dir = key === "date" ? "desc" : "asc"; }
+      gridAncora = null;
       renderColl();
       return;
     }

@@ -1,6 +1,6 @@
 /* Service worker do PhD Tracker: deixa o app abrir sem internet (campo).
  * Só cuida dos arquivos do próprio site — chamadas ao Firebase/Supabase passam direto. */
-const CACHE = "phd-tracker-v11";
+const CACHE = "phd-tracker-v12";
 const SHELL = [
   "./",
   "./index.html",
@@ -43,6 +43,10 @@ const SHELL = [
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("activate", (e) => {

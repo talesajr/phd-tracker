@@ -91,11 +91,11 @@ function extractRelativeImports(source) {
 /* ================= 1. SW Precache & Shell Markup Contracts ================= */
 
 describe("Phase 3 offline SW precache & shell contracts", () => {
-  test("sw.js bumps CACHE to phd-tracker-v11, every SHELL entry exists on disk, and all js/, data/, styles.css & checklist JSON are precached", () => {
+  test("sw.js declares a versioned phd-tracker-vN CACHE, every SHELL entry exists on disk, and all js/, data/, styles.css & checklist JSON are precached", () => {
     const swSource = readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
     const { cache, shell } = parseSwPrecache(swSource);
 
-    assert.equal(cache, "phd-tracker-v11");
+    assert.match(cache, /^phd-tracker-v\d+$/);
     assert.ok(shell.length >= 37, `expected at least 37 SHELL entries, got ${shell.length}`);
     assert.equal(new Set(shell).size, shell.length, "SHELL must not contain duplicate entries");
 

@@ -134,6 +134,7 @@
     </div>
     <div class="coll-filtro" id="coll-filtro" hidden></div>
     <div class="card">
+      <div class="coll-selbar" id="coll-selbar" hidden></div>
       <div class="tblwrap"><table class="tbl" id="coll-table"></table></div>
       <div id="coll-grid" style="display:none;"></div>
       <div id="coll-empty" class="empty" style="display:none;"></div>
@@ -383,9 +384,25 @@
       <div class="field"><label>Arranjo na folha A4</label><select name="folha">
         <option value="6">6 por folha (4 em pé + 2 deitadas)</option><option value="4">4 por folha (todas em pé)</option></select></div>
     </form>
+    <details class="etq-picker" id="etq-picker" open>
+      <summary id="etq-picker-sum">Selecionar coletas para imprimir</summary>
+      <div class="etq-picker-body">
+        <div class="etq-picker-bar">
+          <input type="search" id="etq-busca" placeholder="Buscar código, ID, local ou faixa (ex.: TAJ30-TAJ45, TAJ102)" autocomplete="off">
+          <div class="etq-picker-btns">
+            <button type="button" class="btn ghost sm" data-etq-sel="todas">Todas</button>
+            <button type="button" class="btn ghost sm" data-etq-sel="nenhuma">Nenhuma</button>
+            <button type="button" class="btn ghost sm" data-etq-sel="hemi">Só Hemiptera</button>
+            <button type="button" class="btn ghost sm" data-etq-sel="ult6">Últimas 6</button>
+            <button type="button" class="btn ghost sm" data-etq-sel="ult12">Últimas 12</button>
+          </div>
+        </div>
+        <div class="etq-lista" id="etq-lista" role="group" aria-label="Coletas disponíveis para etiqueta"></div>
+      </div>
+    </details>
     <div class="imp-note" id="etq-resumo"></div>
     <ul class="etq-avisos" id="etq-avisos" hidden></ul>
-    <div><button type="button" class="btn ghost sm" id="etq-gbif" hidden>Completar família e autor pelo GBIF</button></div>
+    <div id="etq-gbif-wrap" hidden><button type="button" class="btn ghost sm" id="etq-gbif" hidden>Completar família e autor pelo GBIF</button></div>
     <label style="display:block; font-size:12px; font-weight:650; color:var(--ink-2); margin:2px 0 6px;">Prévia da primeira folha</label>
     <iframe id="etq-previa" class="etq-previa" title="Prévia das etiquetas"></iframe>
   </div>

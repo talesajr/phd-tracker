@@ -22,6 +22,7 @@ import {
   initRouter,
   initTheme,
   renderAll,
+  showNotice,
   switchView,
   toast,
 } from "./ui.js";
@@ -151,6 +152,79 @@ setStartAppCallback(aplicarRotaInicial);
 boot();
 
 /* PWA: instalável e abre offline. Não roda em file:// (exige https ou localhost). */
-if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+function initServiceWorker() {
+  if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+  let updateNotified = false;
+  let waitingWorker = null;
+  let knownController = navigator.serviceWorker.controller;
+
+  const attachReloadButton = () => {
+    const box = $("#app-notice");
+    if (!box || box.hidden) return;
+    if (!box.querySelector('[data-dismiss-notice="sw-update"]')) return;
+    if (box.querySelector("#btn-sw-reload")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "btn-sw-reload";
+    btn.className = "btn primary sm notice-action";
+    btn.textContent = "Atualizar agora";
+    btn.addEventListener("click", () => {
+      if (waitingWorker) {
+        try { waitingWorker.postMessage({ type: "SKIP_WAITING" }); } catch {}
+      }
+      location.reload();
+    });
+    const closeBtn = box.querySelector(".notice-close");
+    if (closeBtn) box.insertBefore(btn, closeBtn);
+    else box.appendChild(btn);
+  };
+
+  const notifySwUpdate = (worker = null) => {
+    if (worker) waitingWorker = worker;
+    if (updateNotified) {
+      attachReloadButton();
+      return;
+    }
+    updateNotified = true;
+    showNotice("Nova versão do PhD Tracker pronta — recarregue para aplicar.", {
+      id: "sw-update",
+      dismissible: true,
+    });
+    attachReloadButton();
+    const box = $("#app-notice");
+    if (box && typeof MutationObserver === "function") {
+      const obs = new MutationObserver(() => attachReloadButton());
+      obs.observe(box, { childList: true });
+    }
+  };
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (knownController) {
+      notifySwUpdate();
+    } else {
+      knownController = navigator.serviceWorker.controller;
+    }
+  });
+
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").then(reg => {
+      if (reg.waiting && knownController) {
+        notifySwUpdate(reg.waiting);
+      }
+      reg.addEventListener("updatefound", () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && knownController) {
+            notifySwUpdate(nw);
+          }
+        });
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update().catch(() => {});
+      });
+    }).catch(() => {});
+  });
 }
+
+initServiceWorker();
